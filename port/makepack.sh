@@ -143,6 +143,7 @@ CONVERTER=$ROOT/tools/portmaster-unity/convert
 SHIM_CONFIG=${SHIM_CONFIG:-SteamThor}
 SHIM_DIR=${SHIM_DIR:-$ROOT/port/shim/bin/$SHIM_CONFIG/netstandard2.1}
 PATCHER=${PATCHER:-}
+PATCHER_EXE=$ROOT/port/patch/bin/patch-selfcontained
 
 [ -d "$ROOT/port" ] || die "port/ scripts not found next to $0"
 [ -d "$CONVERTER" ] || die "converter tools not found at $CONVERTER (use the release tool bundle or clone the repo with tools/)"
@@ -168,15 +169,19 @@ if [ ! -f "$HARMONY" ]; then
 fi
 [ -f "$HARMONY" ] || die "0Harmony build missing at $HARMONY (run port/0harmony.sh, or use the tool bundle)"
 
-if [ -z "$PATCHER" ]; then
-  PATCHER=$(ls "$ROOT"/port/patch/bin/Release/net*/patch.dll 2>/dev/null | head -1 || true)
-fi
-if [ -z "$PATCHER" ] || [ ! -f "$PATCHER" ] || { [ -f "$ROOT/port/patch/Program.cs" ] && [ "$ROOT/port/patch/Program.cs" -nt "$PATCHER" ]; }; then
-  [ -n "$DOTNET" ] || die "dotnet not found; it is needed to build/run port/patch"
-  say "patcher: building"
-  ( cd "$ROOT/port/patch" && "$DOTNET" build -c Release ) >> "$LOG" 2>&1 || { tail_log; die "patcher build failed"; }
-  PATCHER=$(ls "$ROOT"/port/patch/bin/Release/net*/patch.dll 2>/dev/null | head -1 || true)
-  [ -n "$PATCHER" ] && [ -f "$PATCHER" ] || die "patcher build produced no patch.dll"
+if [ -x "$PATCHER_EXE" ]; then
+  PATCHER=$PATCHER_EXE
+else
+  if [ -z "$PATCHER" ]; then
+    PATCHER=$(ls "$ROOT"/port/patch/bin/Release/net*/patch.dll 2>/dev/null | head -1 || true)
+  fi
+  if [ -z "$PATCHER" ] || [ ! -f "$PATCHER" ] || { [ -f "$ROOT/port/patch/Program.cs" ] && [ "$ROOT/port/patch/Program.cs" -nt "$PATCHER" ]; }; then
+    [ -n "$DOTNET" ] || die "dotnet not found; it is needed to build/run port/patch"
+    say "patcher: building"
+    ( cd "$ROOT/port/patch" && "$DOTNET" build -c Release ) >> "$LOG" 2>&1 || { tail_log; die "patcher build failed"; }
+    PATCHER=$(ls "$ROOT"/port/patch/bin/Release/net*/patch.dll 2>/dev/null | head -1 || true)
+    [ -n "$PATCHER" ] && [ -f "$PATCHER" ] || die "patcher build produced no patch.dll"
+  fi
 fi
 
 if [ ! -d "$PLAYER64/Variations/il2cpp/Managed" ] || [ ! -f "$PLAYER64/Data/Resources/unity default resources" ]; then

@@ -1,0 +1,41 @@
+#!/bin/bash
+# One-shot OBB data-pack builder. Mount:
+#   - the Quasimorph install folder (Quasimorph_Data + GameData) at /game (read-only)
+#   - an output folder at /out (writable)
+# The image copies its tools into a temporary writable work dir; the host game folder is never modified.
+set -euo pipefail
+
+GAME=${GAME:-/game}
+OUT=${OUT:-/out/Quasimorph-data.zip}
+WORK=${QSM_WORK:-/tmp/qsm-work}
+
+if [ ! -f "$GAME/Quasimorph_Data/globalgamemanagers" ] && [ ! -f "$GAME/globalgamemanagers" ]; then
+  echo "Quasimorph install not found at $GAME." >&2
+  echo "Mount the game install folder containing Quasimorph_Data and GameData at /game." >&2
+  exit 2
+fi
+if ! mkdir -p "$(dirname "$OUT")" 2>/dev/null; then
+  echo "Cannot create output directory for $OUT. Mount a writable folder at /out." >&2
+  exit 2
+fi
+
+mkdir -p "$WORK"
+rm -rf "$WORK/app"
+mkdir -p "$WORK/app"
+cp -a /opt/qsm/. "$WORK/app/"
+cd "$WORK/app"
+
+echo "== Quasimorph data pack (container)"
+echo "   game:   $GAME"
+echo "   output: $OUT"
+set +e
+./port/makepack.sh --game "$GAME" --out "$OUT" "$@"
+rc=$?
+set -e
+if [ "$rc" != 0 ]; then
+  if [ -f "$WORK/app/build/datapack.log" ]; then
+    tail -60 "$WORK/app/build/datapack.log" >&2 || true
+    cp "$WORK/app/build/datapack.log" "$(dirname "$OUT")/Quasimorph-datapack-error.log" 2>/dev/null || true
+  fi
+fi
+exit "$rc"

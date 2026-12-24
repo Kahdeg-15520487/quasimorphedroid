@@ -55,7 +55,8 @@ find "$STAGE/tools/portmaster-unity/convert" -name '__pycache__' -type d -prune 
 PDIR=$(dirname "$PATCHER")
 PREL=${PDIR#$ROOT/}
 mkdir -p "$STAGE/$PREL"
-cp -p "$PDIR"/* "$STAGE/$PREL/" || die "could not copy patcher files"
+find "$PDIR" -maxdepth 1 -type f -exec cp -p {} "$STAGE/$PREL/" \; || die "could not copy patcher files"
+[ -f "$STAGE/$PREL/patch.dll" ] || die "patcher files missing after copy"
 
 # --- prebuilt SteamThor shim (no csproj -> makepack does not rebuild it)
 cp -p "$ROOT/port/shim/bin/SteamThor/netstandard2.1/QuasimorphDroid.dll" \

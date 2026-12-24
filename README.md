@@ -80,6 +80,23 @@ The APK is non-debuggable. On first run a local gitignored release-style key is 
 `keys/quasimorph-release.keystore` (override with `KEYSTORE`, `KS_PASS`, `KEY_ALIAS`, `KEY_PASS`).
 Use your real release key/CI secrets for public builds; never commit `keys/`.
 
+## Easiest PC flow: one Docker image
+
+For players, the lowest-requirement route is the single data-pack Docker image (Docker only on the
+PC — no Python/.NET/HLSLcc/WSL install):
+
+```bash
+docker run --rm --user "$(id -u):$(id -g)" \
+  -v "/path/to/steamapps/common/Quasimorph:/game:ro" \
+  -v "$PWD:/out" \
+  quasimorph-datapack:local
+# -> ./Quasimorph-data.zip
+```
+
+Build it from this repo with `./port/build_docker_image.sh`; see
+[`port/DOCKER.md`](port/DOCKER.md). The image contains converter code and static support only, no
+game data. Mount the Quasimorph install folder (containing `Quasimorph_Data/` and `GameData/`).
+
 ## Create the data pack (PC side)
 
 Plain developer flow (after `port/bootstrap_data.sh`):

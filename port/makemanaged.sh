@@ -11,10 +11,15 @@ DOTNET=${DOTNET:-$HOME/.dotnet/dotnet}
 OUT=${OUT:-$ROOT/build/work/Managed}
 MODULE=${MODULE:-$ROOT/build/player64/Variations/il2cpp/Managed}
 MONO_PROFILES=${MONO_PROFILES:-$ROOT/build/mono_profiles/unityjit-linux}
-PATCHER=$(ls "$ROOT"/port/patch/bin/Release/net*/patch.dll | head -1)
+PATCHER_EXE=$ROOT/port/patch/bin/patch-selfcontained
+PATCHER=$(ls "$ROOT"/port/patch/bin/Release/net*/patch.dll 2>/dev/null | head -1 || true)
 
 rm -rf "$OUT.new"
-"$DOTNET" "$PATCHER" "$GAME/Managed" "$OUT.new" "$MODULE" | tail -6
+if [ -x "$PATCHER_EXE" ]; then
+  "$PATCHER_EXE" "$GAME/Managed" "$OUT.new" "$MODULE" | tail -6
+else
+  "$DOTNET" "$PATCHER" "$GAME/Managed" "$OUT.new" "$MODULE" | tail -6
+fi
 "$PY" "$ROOT/port/winbcl.py" "$OUT.new" "$MONO_PROFILES" | head -1
 rm -rf "$OUT.prev"; [ -d "$OUT" ] && mv "$OUT" "$OUT.prev"
 mv "$OUT.new" "$OUT"
