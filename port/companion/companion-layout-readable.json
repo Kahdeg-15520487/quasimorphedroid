@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "canvas": { "width": 420, "height": 365 },
+  "modes": {
+    "raid": ["raid.health", "raid.map", "raid.objective", "raid.combatlog"],
+    "space": ["space.processes", "space.missions"]
+  },
+  "screens": {
+    "raid.health": {
+      "grid": { "cols": 1, "rows": 1, "margin": 4, "gap": 0 },
+      "panels": [ { "slot": "main", "panel": "health", "cell": [0, 0, 1, 1] } ]
+    },
+    "raid.map": {
+      "grid": { "cols": 1, "rows": 1, "margin": 4, "gap": 0 },
+      "panels": [ { "slot": "main", "panel": "minimap", "cell": [0, 0, 1, 1] } ]
+    },
+    "raid.objective": {
+      "grid": { "cols": 1, "rows": 1, "margin": 4, "gap": 0 },
+      "panels": [ { "slot": "main", "panel": "objective", "cell": [0, 0, 1, 1] } ]
+    },
+    "raid.combatlog": {
+      "grid": { "cols": 1, "rows": 1, "margin": 4, "gap": 0 },
+      "panels": [ { "slot": "main", "panel": "combatlog", "cell": [0, 0, 1, 1] } ]
+    },
+    "space.processes": {
+      "grid": { "cols": 1, "rows": 1, "margin": 4, "gap": 0 },
+      "panels": [ { "slot": "main", "panel": "processes", "cell": [0, 0, 1, 1] } ]
+    },
+    "space.missions": {
+      "grid": { "cols": 1, "rows": 1, "margin": 4, "gap": 0 },
+      "panels": [ { "slot": "main", "panel": "mission", "cell": [0, 0, 1, 1] } ]
+    }
+  },
+  "panels": {
+    "health": { "elements": [ { "id": "health.monitor", "rect": [0, 0, 1, 1], "fit": "stretch" } ] },
+    "minimap": { "elements": [ { "id": "minimap.map", "rect": [0, 0, 1, 1], "fit": "stretch" } ] },
+    "objective": { "elements": [ { "id": "objective.text", "rect": [0, 0, 1, 1], "fit": "stretch" } ] },
+    "combatlog": { "elements": [ { "id": "combatlog.text", "rect": [0, 0, 1, 1], "fit": "stretch" } ] },
+    "processes": { "elements": [ { "id": "space.processes", "rect": [0, 0, 1, 1], "fit": "stretch" } ] },
+    "mission": { "elements": [ { "id": "space.mission", "rect": [0, 0, 1, 1], "fit": "stretch" } ] }
+  }
+}

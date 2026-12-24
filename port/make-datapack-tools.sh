@@ -1,0 +1,94 @@
+#!/bin/bash
+# Build the static converter-tool bundle used by port/makepack.sh outside the author's tree.
+#
+# Output (not committed): dist/Quasimorph-datapack-tools.zip
+# A player extracts it on a PC, installs the Python packages (see makepack --help), then runs:
+#
+#   python3 -m pip install UnityPy==1.25.4 lz4==4.4.5 astc_encoder_py==0.1.12 pillow==12.3.0 texture2ddecoder==1.0.6
+#   ./port/makepack.sh --game "/path/to/steamapps/common/Quasimorph"
+#
+# The bundle contains only converter code and static Unity/toolchain support files. It contains
+# NO Quasimorph data and no mods. It is currently built for Linux x86-64 (pmhlslcc, patch apphost);
+# Python and .NET are still requirements on the PC. The full game data is read from the player's
+# own Steam installation and never copied into this bundle.
+set -euo pipefail
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+STAGE=$ROOT/build/tmp/datapack-tools/Quasimorph-datapack-tools
+OUT=${OUT:-$ROOT/dist/Quasimorph-datapack-tools.zip}
+
+die() { echo "make-datapack-tools: $*" >&2; exit 1; }
+need_dir() { [ -d "$1" ] || die "missing $1 (complete the developer build prerequisites first)"; }
+need_file() { [ -f "$1" ] || die "missing $1 (complete the developer build prerequisites first)"; }
+
+need_dir "$ROOT/build/player64/Variations/il2cpp/Managed"
+need_dir "$ROOT/build/mono_profiles/unityjit-linux"
+need_file "$ROOT/build/harmony/0Harmony.452.merged.dll"
+need_file "$ROOT/build/hlslcc/pmhlslcc"
+need_file "$ROOT/port/shim/bin/SteamThor/netstandard2.1/QuasimorphDroid.dll"
+need_file "$ROOT/port/shim/bin/SteamThor/netstandard2.1/ZstdSharp.dll"
+PATCHER=$(ls "$ROOT"/port/patch/bin/Release/net*/patch.dll 2>/dev/null | head -1 || true)
+[ -n "$PATCHER" ] || die "port/patch prebuilt patch.dll missing"
+
+rm -rf "$STAGE"
+mkdir -p "$STAGE"/port/patch "$STAGE"/port/shim/bin/SteamThor/netstandard2.1 "$STAGE"/tools/portmaster-unity \
+         "$STAGE"/build/player64 "$STAGE"/build/mono_profiles "$STAGE"/build/harmony "$STAGE"/build/hlslcc
+
+# --- scripts used by makepack.sh
+for f in makepack.sh datapack_pack.py datapack_guid.txt convert.sh convert.json overlay.sh \
+         makemanaged.sh androiddata64m.sh gamedata.sh delink.sh playersettings.py cubemapfix.py shaderfix.py \
+         catalogcrc.py gen_metadata.py winbcl.py player64.sh; do
+  need_file "$ROOT/port/$f"
+  cp -p "$ROOT/port/$f" "$STAGE/port/$f"
+done
+# optional app stamp: lets the pack include assets/port-version.txt matching the APK release
+for vf in "$ROOT/port/version.txt" "$ROOT"/dist/Quasimorph-thin-arm64.apk.version "$ROOT"/dist/Quasimorph-arm64m-steam-thor.apk.version; do
+  if [ -f "$vf" ]; then cp -p "$vf" "$STAGE/port/version.txt"; break; fi
+done
+
+# --- Python converter package (only the converter, not tests)
+mkdir -p "$STAGE/tools/portmaster-unity/convert"
+cp -a "$ROOT/tools/portmaster-unity/convert/pmunity" "$STAGE/tools/portmaster-unity/convert/"
+cp -p "$ROOT/tools/portmaster-unity/convert/requirements.txt" "$STAGE/tools/portmaster-unity/convert/"
+find "$STAGE/tools/portmaster-unity/convert" -name '__pycache__' -type d -prune -exec rm -rf {} +
+
+# --- prebuilt managed patcher (no source -> makepack does not rebuild it)
+PDIR=$(dirname "$PATCHER")
+PREL=${PDIR#$ROOT/}
+mkdir -p "$STAGE/$PREL"
+cp -p "$PDIR"/* "$STAGE/$PREL/" || die "could not copy patcher files"
+
+# --- prebuilt SteamThor shim (no csproj -> makepack does not rebuild it)
+cp -p "$ROOT/port/shim/bin/SteamThor/netstandard2.1/QuasimorphDroid.dll" \
+      "$ROOT/port/shim/bin/SteamThor/netstandard2.1/ZstdSharp.dll" \
+      "$STAGE/port/shim/bin/SteamThor/netstandard2.1/"
+
+# --- static Unity/toolchain support
+cp -a "$ROOT/build/player64/." "$STAGE/build/player64/"
+cp -a "$ROOT/build/mono_profiles/unityjit-linux" "$STAGE/build/mono_profiles/"
+cp -p "$ROOT/build/harmony/0Harmony.452.merged.dll" "$STAGE/build/harmony/"
+cp -p "$ROOT/build/hlslcc/pmhlslcc" "$STAGE/build/hlslcc/"
+
+cat > "$STAGE/README.txt" <<'EOF'
+Quasimorph data-pack tools (PC side)
+====================================
+This bundle only contains converter code and static Unity/toolchain files. It does not contain
+Quasimorph game data. Use it with your own Windows Steam installation of Quasimorph.
+
+Requirements on the PC:
+  - Python 3 with: UnityPy==1.25.4 lz4==4.4.5 astc_encoder_py==0.1.12 pillow==12.3.0 texture2ddecoder==1.0.6
+  - .NET runtime matching port/patch (net10.0) for the managed patcher
+  - Linux x86-64 for the bundled pmhlslcc binary (macOS/Windows helpers are not built yet)
+
+Run:
+  python3 -m pip install UnityPy==1.25.4 lz4==4.4.5 astc_encoder_py==0.1.12 pillow==12.3.0 texture2ddecoder==1.0.6
+  ./port/makepack.sh --game "/path/to/steamapps/common/Quasimorph"
+
+Output: dist/Quasimorph-data.zip (an import bundle containing Quasimorph-data.obb + manifest.json).
+Keep the bundle private: it is derived from your own Steam copy. Do not upload it.
+EOF
+
+mkdir -p "$(dirname "$OUT")"
+rm -f "$OUT"
+( cd "$(dirname "$STAGE")" && zip -qr "$OUT" "$(basename "$STAGE")" )
+ls -lh "$OUT"
+echo "tools bundle: $OUT ($(du -sh "$STAGE" | cut -f1) unpacked)"

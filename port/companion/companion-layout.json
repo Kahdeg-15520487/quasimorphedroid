@@ -1,0 +1,42 @@
+{
+  "version": 1,
+  "canvas": { "width": 640, "height": 557 },
+  "screens": {
+    "raid": {
+      "grid": { "cols": 2, "rows": 2, "margin": 6, "gap": 8 },
+      "panels": [
+        { "slot": "top-left",     "panel": "health",    "cell": [0, 0, 1, 1] },
+        { "slot": "top-right",    "panel": "minimap",   "cell": [1, 0, 1, 1] },
+        { "slot": "bottom-left",  "panel": "objective", "cell": [0, 1, 1, 1] },
+        { "slot": "bottom-right", "panel": "combatlog", "cell": [1, 1, 1, 1] }
+      ]
+    },
+    "space": {
+      "grid": { "cols": 2, "rows": 1, "margin": 6, "gap": 8 },
+      "panels": [
+        { "slot": "left",  "panel": "processes", "cell": [0, 0, 1, 1] },
+        { "slot": "right", "panel": "mission",   "cell": [1, 0, 1, 1] }
+      ]
+    }
+  },
+  "panels": {
+    "health": {
+      "elements": [ { "id": "health.monitor", "rect": [0, 0, 1, 1], "fit": "stretch" } ]
+    },
+    "minimap": {
+      "elements": [ { "id": "minimap.map", "rect": [0, 0, 1, 1], "fit": "stretch" } ]
+    },
+    "objective": {
+      "elements": [ { "id": "objective.text", "rect": [0, 0, 1, 1], "fit": "stretch" } ]
+    },
+    "combatlog": {
+      "elements": [ { "id": "combatlog.text", "rect": [0, 0, 1, 1], "fit": "stretch" } ]
+    },
+    "processes": {
+      "elements": [ { "id": "space.processes", "rect": [0, 0, 1, 1], "fit": "stretch" } ]
+    },
+    "mission": {
+      "elements": [ { "id": "space.mission", "rect": [0, 0, 1, 1], "fit": "stretch" } ]
+    }
+  }
+}

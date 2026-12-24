@@ -1,0 +1,136 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <AssemblyName>QuasimorphDroid</AssemblyName>
+    <RootNamespace>QuasimorphDroid</RootNamespace>
+    <LangVersion>9.0</LangVersion>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <NoWarn>CS1701;CS1702;CS8981</NoWarn>
+    <EnableDefaultCompileItems>true</EnableDefaultCompileItems>
+    <!-- ZstdSharp.dll must land next to QuasimorphDroid.dll so it can be staged into Managed. -->
+    <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
+    <DebugType>none</DebugType>
+    <ProduceReferenceAssembly>false</ProduceReferenceAssembly>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <ManagedDir>$(MSBuildThisFileDirectory)../../build/work/Managed</ManagedDir>
+    <UnityAndroidDir>$(MSBuildThisFileDirectory)../../build/player64/Variations/il2cpp/Managed</UnityAndroidDir>
+  </PropertyGroup>
+
+  <!-- The "mono arm64m steam" shim: same code, built with STEAM_LOGIN. The anonymous workshop
+       logon is compiled out and the app requires a Steam account login (QR / username+password) at
+       launch. Build with:  dotnet build -c Steam  (port/build64msteam.sh does this). -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Steam'">
+    <DefineConstants>$(DefineConstants);STEAM_LOGIN</DefineConstants>
+  </PropertyGroup>
+
+  <!-- The "mono arm64m steam ayn thor" shim: Steam build + AYN Thor bottom-screen companion panel
+       (native Android Presentation driven from ThorSecondScreen.cs; see port/thor/java). -->
+  <PropertyGroup Condition="'$(Configuration)' == 'SteamThor'">
+    <DefineConstants>$(DefineConstants);STEAM_LOGIN;THOR_DUAL</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(Configuration)' == 'SteamThor'">
+    <Compile Include="../companion/**/*.cs" Link="companion/%(RecursiveDir)%(Filename)%(Extension)" />
+    <EmbeddedResource Include="../companion/companion-layout.json" LogicalName="companion-layout.json" />
+    <EmbeddedResource Include="../companion/companion-layout-readable.json" LogicalName="companion-layout-readable.json" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="Rewired_Core">
+      <HintPath>$(ManagedDir)/Rewired_Core.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine">
+      <HintPath>$(UnityAndroidDir)/UnityEngine.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.CoreModule">
+      <HintPath>$(UnityAndroidDir)/UnityEngine.CoreModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <!-- Unity 6 moved PreserveAttribute out of CoreModule; RuntimeInitializeOnLoadMethodAttribute
+         pulls it in. -->
+    <Reference Include="UnityEngine.ScriptingModule">
+      <HintPath>$(UnityAndroidDir)/UnityEngine.ScriptingModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.IMGUIModule">
+      <HintPath>$(UnityAndroidDir)/UnityEngine.IMGUIModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.InputLegacyModule">
+      <HintPath>$(UnityAndroidDir)/UnityEngine.InputLegacyModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <!-- AndroidJavaClass / AndroidJavaObject: the Steam login token store uses Context.getFilesDir()
+         (the app-private directory) and the Android Keystore (non-exportable AES-GCM key). -->
+    <Reference Include="UnityEngine.AndroidJNIModule">
+      <HintPath>$(UnityAndroidDir)/UnityEngine.AndroidJNIModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.ImageConversionModule">
+      <HintPath>$(UnityAndroidDir)/UnityEngine.ImageConversionModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.TextRenderingModule">
+      <HintPath>$(UnityAndroidDir)/UnityEngine.TextRenderingModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <!-- McmCompat plays the UI click through SoundController.PlayUiSound(AudioClip). -->
+    <Reference Include="UnityEngine.AudioModule">
+      <HintPath>$(UnityAndroidDir)/UnityEngine.AudioModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="UnityEngine.UnityWebRequestModule">
+      <HintPath>$(UnityAndroidDir)/UnityEngine.UnityWebRequestModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <!-- System.IO.Compression(.FileSystem) come from the SDK's netstandard2.1 reference set; the
+         player ships them (build/mono_profiles/unityjit-linux, and the il2cpp input tree). -->
+    <Reference Include="UnityEngine.UIModule">
+      <HintPath>$(UnityAndroidDir)/UnityEngine.UIModule.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <!-- uGUI: the touch overlay asks the EventSystem whether a finger landed on a game HUD element
+         before claiming that touch for the world. Pure managed, shipped by the game itself. -->
+    <Reference Include="UnityEngine.UI">
+      <HintPath>$(ManagedDir)/UnityEngine.UI.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <!-- The game's own assembly: the overlay probes what is under a tapped cell (enemy? door?
+         floor?) so a tap never turns into a blind click. Compiled against the patched game code. -->
+    <Reference Include="Assembly-CSharp">
+      <HintPath>$(ManagedDir)/Assembly-CSharp.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <!-- Addressables bundles inside the APK: AddressableBundles.cs sets Addressables.
+         InternalIdTransformFunc so a jar: path is extracted and loaded from a real file path. -->
+    <Reference Include="Unity.Addressables">
+      <HintPath>$(ManagedDir)/Unity.Addressables.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Unity.ResourceManager">
+      <HintPath>$(ManagedDir)/Unity.ResourceManager.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <!-- The game's own Newtonsoft.Json (13.0): the Workshop downloader parses Steam Web API JSON. -->
+    <!-- ThorSecondScreen clones the game's HealthScreen/MinimapScreen/ManageRaidScreen prefabs
+         and updates their TextMeshProUGUI labels. -->
+    <Reference Include="Unity.TextMeshPro">
+      <HintPath>$(ManagedDir)/Unity.TextMeshPro.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <Reference Include="Newtonsoft.Json">
+      <HintPath>$(ManagedDir)/Newtonsoft.Json.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <!-- Pure-C# Zstandard decoder: Workshop content chunks are VZstd ("VSZa") sealed. -->
+  <ItemGroup>
+    <PackageReference Include="ZstdSharp.Port" Version="0.9.1" />
+  </ItemGroup>
+</Project>

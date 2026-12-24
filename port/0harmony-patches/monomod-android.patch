@@ -1,0 +1,50 @@
+diff --git a/src/MonoMod.Core/Platforms/Systems/AndroidSystem.cs b/src/MonoMod.Core/Platforms/Systems/AndroidSystem.cs
+index 6ed493dc..0fc7abc8 100644
+--- a/src/MonoMod.Core/Platforms/Systems/AndroidSystem.cs
++++ b/src/MonoMod.Core/Platforms/Systems/AndroidSystem.cs
+@@ -472,6 +472,21 @@ namespace MonoMod.Core.Platforms.Systems
+         {
+             Helpers.Assert(arch is not null);
+ 
++            // Android apps (targetSdk >= 24) may only dlopen libraries that live in the APK's
++            // native library directory; dlopen from a writable app data dir fails with
++            // "not accessible for the namespace". A host that ships the helper as an APK lib
++            // can set this variable to its installed path instead of letting us drop it to
++            // LocalApplicationData/.cache.
++            var preloaded = Environment.GetEnvironmentVariable("MONOMOD_ANDROID_NEH_PATH");
++            if (!string.IsNullOrEmpty(preloaded) && File.Exists(preloaded))
++            {
++                if (arch.Target is ArchitectureKind.Arm64)
++                {
++                    return ClearCacheExHelper.CreateHelper(arch, preloaded, deleteAfterLoad: false);
++                }
++                return PosixExceptionHelper.CreateHelper(arch, preloaded, deleteAfterLoad: false);
++            }
++
+             var soname = arch.Target switch
+             {
+                 ArchitectureKind.Arm64 => "exhelper_android_arm64.so",
+diff --git a/src/MonoMod.Utils/PlatformDetection.cs b/src/MonoMod.Utils/PlatformDetection.cs
+index 6b2dda6f..7e1b9eab 100644
+--- a/src/MonoMod.Utils/PlatformDetection.cs
++++ b/src/MonoMod.Utils/PlatformDetection.cs
+@@ -162,6 +162,19 @@ namespace MonoMod.Utils
+                 os = OSKind.Wine;
+             }
+ 
++            // Under a binary translator (e.g. the x86_64 emulator's ndk_translation) uname()
++            // reports the host CPU, not the ARM code the runtime is executing; the libc
++            // cross-check above cannot see the translated libc either. A host that knows the
++            // ABI of the code it runs (the Android port ships lib/<abi>/ from its APK) can set
++            // MONOMOD_FORCE_ARCH to the architecture of the code it actually detours.
++            var forcedArch = Environment.GetEnvironmentVariable("MONOMOD_FORCE_ARCH");
++            if (!string.IsNullOrEmpty(forcedArch) &&
++                Enum.TryParse<ArchitectureKind>(forcedArch, ignoreCase: true, out var forced) &&
++                forced != ArchitectureKind.Unknown)
++            {
++                arch = forced;
++            }
++
+             MMDbgLog.Info($"Platform info: {os} {arch}");
+             return (os, arch);
+         }

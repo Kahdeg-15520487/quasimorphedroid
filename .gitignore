@@ -1,0 +1,21 @@
+# Build outputs and generated trees
+build/
+dist/
+dl/
+*.apk
+*.aab
+*.so
+*.jar
+!port/vendor/unity/classes.jar
+*.keystore
+keys/
+__pycache__/
+*.pyc
+# C# build output
+**/bin/
+**/obj/
+# Local tool bundles / caches
+tools/assetripper/
+tools/portmaster-unity/runtime/thirdparty/
+*.idsig
+tmp-*

@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "shaders": { "from": ["d3d11"], "precision": "highp" },
+  "textures": {
+    "scale": 1.0,
+    "block": [6, 6],
+    "quality": "medium",
+    "mode": "search",
+    "mips": "keep",
+    "keep_max": 4096,
+    "min_side": 16,
+    "sharp_names": "SDF|Atlas|Font|Icon|Cursor|Glyph|Logo|UI|Portrait",
+    "scale_sharp": 1.0,
+    "sharp_block": [4, 4],
+    "inline": true,
+    "threads": 0
+  }
+}

@@ -1,0 +1,249 @@
+using System;
+using Rewired.Platforms;
+using Rewired.Platforms.Custom;
+using UnityEngine;
+
+namespace QuasimorphDroid
+{
+    /// <summary>
+    /// Called by the patched Rewired.InputManager component (Assembly-CSharp).
+    ///
+    /// <c>DetectPlatform</c> picks the Rewired platform at startup: a connected physical controller
+    /// (AYN Thor, Odin, Bluetooth pad ...) means Android, and Rewired's own Android / Unity-Input
+    /// source reads it with the game's normal controller support; the on-screen gamepad is off.
+    /// With no controller the port registers its own on-screen gamepad through the custom platform.
+    ///
+    /// <c>GetCustomPlatformInitOptions</c> is only consulted on the custom-platform path.
+    /// </summary>
+    public static class DroidPlatform
+    {
+        static bool _overlayCreated;
+        static bool _worldReady;
+
+        /// <summary>True when the touch overlay's on-screen gamepad is the active controller.</summary>
+        public static bool OnScreenGamepad { get; private set; } = true;
+
+        /// <summary>The physical controllers UnityEngine sees, comma separated; empty when there are none.</summary>
+        public static string PhysicalControllerNames()
+        {
+            try
+            {
+                var names = Input.GetJoystickNames();
+                var sb = new System.Text.StringBuilder();
+                for (int i = 0; i < names.Length; i++)
+                {
+                    var n = names[i];
+                    if (string.IsNullOrEmpty(n)) continue;
+                    if (sb.Length > 0) sb.Append(", ");
+                    sb.Append(n);
+                }
+                return sb.ToString();
+            }
+            catch (Exception e)
+            {
+                DroidLog.Write("platform: joystick probe failed: " + e.GetType().Name + ": " + e.Message);
+                return string.Empty;
+            }
+        }
+
+        /// <summary>
+        /// Replacement for MGSC.InputController.AnyKeyboardOrMouseKeyPressed. That property scans
+        /// InputHelper._allKeyCodes (Mouse0..Mouse6 included) with Input.GetKey. On Android a touch
+        /// is also reported as mouse button 0 (Unity's touch-to-mouse emulation), so "mouse down"
+        /// was true for any finger on the screen: holding an on-screen gamepad button made
+        /// InputController.Update flip the input mode between Controller and KeyboardAndMouse every
+        /// frame (and a held button read as repeated press/release, tooltips flickering, etc.).
+        /// Only real keyboard keys count here; the mouse itself is still read through
+        /// UnityEngine.Input where the game wants it (uGUI, drag, click call sites).
+        /// </summary>
+        public static bool AnyKeyboardKeyPressed()
+        {
+            try
+            {
+#if STEAM_LOGIN
+                if (LaunchFlow.GameBlocked) return false;      // launch screens / conflict dialog own the input
+#endif
+                var codes = MGSC.InputHelper._allKeyCodes;
+                for (int i = 0; i < codes.Length; i++)
+                {
+                    var k = codes[i];
+                    if (k >= KeyCode.Mouse0 && k <= KeyCode.Mouse6) continue;
+                    if (Input.GetKey(k)) return true;
+                }
+            }
+            catch (Exception e)
+            {
+                DroidLog.Write("keyboard probe failed: " + e.GetType().Name + ": " + e.Message);
+            }
+            return false;
+        }
+
+        /// <summary>PressAnyKeyScreen.Update replacement: a real key or any touch dismisses the title.</summary>
+        public static bool TitleInputPressed()
+        {
+#if STEAM_LOGIN
+            if (LaunchFlow.GameBlocked) return false;          // not until the launch sequence is done / dialog closed
+#endif
+            return AnyKeyboardKeyPressed() || Input.touchCount > 0;
+        }
+
+        /// <summary>Rewired.InputManager.DetectPlatform replacement.</summary>
+        public static Platform DetectPlatform()
+        {
+            DoInit();
+            string names = PhysicalControllerNames();
+            bool physical = names.Length > 0;
+            OnScreenGamepad = !physical;
+            DroidLog.Write("platform: " + (physical
+                ? "Android (physical controller: " + names + ") - on-screen gamepad off"
+                : "Custom (no physical controller) - on-screen gamepad on"));
+            return physical ? Platform.Android : Platform.Custom;
+        }
+
+        public static CustomPlatformInitOptions GetCustomPlatformInitOptions()
+        {
+            DroidLog.Write("GetCustomPlatformInitOptions called");
+            DoInit();
+
+            // Rewired scans the InputManager's components for ICustomPlatformInitializer and forces
+            // Platform.Custom whenever this returns non-null - even if DetectPlatform picked Android.
+            // With a physical controller we must step aside and let Rewired's own Android source run.
+            if (!OnScreenGamepad)
+            {
+                DroidLog.Write("GetCustomPlatformInitOptions: physical controller, returning null (Rewired Android input source)");
+                return null;
+            }
+
+            // No unified keyboard/mouse source: the game reads the keyboard and the pointer through
+            // UnityEngine.Input (uGUI takes real touches), so Rewired only needs the gamepad. The
+            // platform turns useNativeKeyboard/useNativeMouse off itself when no source is given.
+            var configVars = new CustomPlatformConfigVars
+            {
+                ignoreInputWhenAppNotInFocus = false,
+                useNativeKeyboard = false,
+                useNativeMouse = false
+            };
+
+            var options = new CustomPlatformInitOptions
+            {
+                platformId = 0,
+                platformIdentifierString = "Android",
+                configVars = configVars,
+                inputSource = new DroidInputSource(configVars),
+                hardwareJoystickMapCustomPlatformMapProvider = new DroidJoystickMapProvider()
+            };
+
+            EnsureOverlay();
+            return options;
+        }
+
+        /// <summary>
+        /// Point MonoMod / Harmony at locations usable on Android. MonoMod asks
+        /// Environment.GetFolderPath(LocalApplicationData) for its scratch directory (that is
+        /// XDG_DATA_HOME on Unix; without it mono returns an empty / read-only path and the
+        /// Harmony patcher fails with "Read-only file system"). And apps may only dlopen
+        /// libraries from the APK's native library dir, so the native exception helper is
+        /// shipped in lib/&lt;abi&gt;/libmm_exhelper.so and its path is handed over through
+        /// MONOMOD_ANDROID_NEH_PATH (the MonoMod.Core AndroidSystem patch reads it).
+        /// The same lib/&lt;abi&gt;/ tells MonoMod which architecture the managed code runs as:
+        /// MONOMOD_FORCE_ARCH overrides uname(), which under a binary translator (the x86_64
+        /// emulator's ndk_translation) reports the host x86_64 instead of the arm64 code.
+        /// </summary>
+        public static void SetupHarmonyEnvironment()
+        {
+            try
+            {
+                string dataDir = Application.persistentDataPath;
+                if (!string.IsNullOrEmpty(dataDir))
+                    Environment.SetEnvironmentVariable("XDG_DATA_HOME", dataDir);
+                string apk = Application.dataPath;
+                if (!string.IsNullOrEmpty(apk))
+                {
+                    string baseDir = System.IO.Path.GetDirectoryName(apk) ?? string.Empty;
+                    foreach (var abi in new[] { "arm64", "arm" })
+                    {
+                        string neh = System.IO.Path.Combine(baseDir, "lib", abi, "libmm_exhelper.so");
+                        if (System.IO.File.Exists(neh))
+                        {
+                            Environment.SetEnvironmentVariable("MONOMOD_ANDROID_NEH_PATH", neh);
+                            Environment.SetEnvironmentVariable("MONOMOD_FORCE_ARCH", abi == "arm64" ? "Arm64" : "Arm");
+                            DroidLog.Write("harmony: NEH lib " + neh + " (" + abi + ")");
+                            break;
+                        }
+                    }
+                }
+            }
+            catch (Exception e)
+            {
+                DroidLog.Write("harmony env: " + e.GetType().Name + ": " + e.Message);
+            }
+        }
+
+        /// <summary>
+        /// One-time port setup, whichever Rewired platform was picked: the first-run GameData
+        /// unpack (Boot.Init is a RuntimeInitializeOnLoadMethod and UnityLinker strips it from
+        /// the IL2CPP build, so the startup hook lives here), the bundled mods and the overlay.
+        /// </summary>
+        static void DoInit()
+        {
+            if (_worldReady) return;
+            _worldReady = true;
+            try
+            {
+                DroidLog.Write("port " + PortVersion.Text);
+                WorldData.EnsureExtracted();
+                PortMods.EnsureExtracted();
+                AddressableBundles.Install();
+                ApplyCompatDefaults();
+            }
+            catch (Exception e) { DroidLog.Write(e); }
+            EnsureOverlay();
+        }
+
+        /// <summary>
+        /// Defaults for mobile GLES: the game enables HDR rendering and chromatic aberration. HDR
+        /// asks for half-float render targets, which is where "washed out / tinted" output usually
+        /// comes from on GLES drivers; the aberration is tuned for a desktop-sized display and reads
+        /// as colour fringing on a phone. Both stay switchable in Options -> Graphics: these are only
+        /// written when the player has never set them.
+        /// </summary>
+        static void ApplyCompatDefaults()
+        {
+            try
+            {
+                bool changed = false;
+                if (!PlayerPrefs.HasKey("SettingsManager.HDR")) { PlayerPrefs.SetInt("SettingsManager.HDR", 0); changed = true; }
+                if (!PlayerPrefs.HasKey("SettingsManager.ChromaticAberration")) { PlayerPrefs.SetInt("SettingsManager.ChromaticAberration", 0); changed = true; }
+                // High-density small phone displays make the desktop-sized UI text tiny; default to the
+                // game's own expanded (Large Text) font preset. Once the player changes it in the game's
+                // settings the key exists and this default no longer applies.
+                if (!PlayerPrefs.HasKey("SettingsManager.LargeText")) { PlayerPrefs.SetInt("SettingsManager.LargeText", 1); changed = true; }
+                if (changed) PlayerPrefs.Save();
+
+                DroidLog.Write("graphics: " + SystemInfo.graphicsDeviceType + " | " + SystemInfo.graphicsDeviceName
+                               + " | " + SystemInfo.graphicsDeviceVersion + " | shaderLevel " + SystemInfo.graphicsShaderLevel
+                               + " | maxTex " + SystemInfo.maxTextureSize + " | quality " + QualitySettings.GetQualityLevel()
+                               + " | dpi " + Screen.dpi + " | HDR pref " + PlayerPrefs.GetInt("SettingsManager.HDR", -1)
+                               + " | largeText pref " + PlayerPrefs.GetInt("SettingsManager.LargeText", -1));
+            }
+            catch (Exception e) { DroidLog.Write(e); }
+        }
+
+        static void EnsureOverlay()
+        {
+            if (_overlayCreated) return;
+            _overlayCreated = true;
+            try
+            {
+                var go = new GameObject("QuasimorphDroid");
+                UnityEngine.Object.DontDestroyOnLoad(go);
+                go.AddComponent<DroidOverlay>();
+                DroidLog.Write("overlay created");
+            }
+            catch (Exception e)
+            {
+                DroidLog.Write(e);
+            }
+        }
+    }
+}
