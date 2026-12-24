@@ -39,9 +39,6 @@ namespace QuasimorphDroid
         }
 
         public const int AppId = 2059170;
-#if !STEAM_LOGIN
-        const long AnonId = 0x01A0000000000000L;
-#endif
         const int EMsgServiceCall = 151, EMsgLogonResp = 751, EMsgLoggedOff = 757, EMsgGetDepotKey = 5438, EMsgLogon = 5514;
         const int EMsgGetAppOwnershipTicket = 857;   // -> 858 CMsgClientGetAppOwnershipTicketResponse { eresult 1, app_id 2, ticket 3 }
         const long NoJob = ~0L;
@@ -235,10 +232,8 @@ namespace QuasimorphDroid
             try
             {
                 long itemId = long.Parse(id);
-#if STEAM_LOGIN
                 if (!SteamAuth.LoggedIn || string.IsNullOrEmpty(SteamAuth.RefreshToken))
                     throw new Exception("Sign in to Steam first (the workshop downloader is disabled in the mono arm64m steam build without a login).");
-#endif
                 SetStatus("Fetching item details...");
                 var info = FetchItemInfo(itemId);
                 ItemTitle = info.Title;
@@ -268,12 +263,8 @@ namespace QuasimorphDroid
             catch (CmLogonRefusedException e)
             {
                 ResultOk = false;
-#if STEAM_LOGIN
                 Result = "Steam refused the login (EResult " + e.EResult + "). Sign in again.";
                 SteamAuth.OnTokenRefused(e.EResult);
-#else
-                Result = "Steam refused the login (EResult " + e.EResult + ").";
-#endif
                 DroidLog.Write("workshop: download failed: " + e);
             }
             catch (Exception e)
@@ -295,11 +286,7 @@ namespace QuasimorphDroid
             var cm = new CmSession();
             try
             {
-#if STEAM_LOGIN
                 cm.ConnectWithToken(SteamAuth.RefreshToken, SteamAuth.AccountName, SteamAuth.SteamId);
-#else
-                cm.Connect();
-#endif
                 return cm;
             }
             catch
@@ -413,7 +400,6 @@ namespace QuasimorphDroid
             return hosts;
         }
 
-#if STEAM_LOGIN
         /// <summary>
         /// Logs on with a refresh token and asks Steam whether the account owns Quasimorph
         /// (CMsgClientGetAppOwnershipTicket, EMsg 857 -> 858; eresult 1 + ticket = owned).
@@ -438,7 +424,14 @@ namespace QuasimorphDroid
                         var body = cm.Request(EMsgGetAppOwnershipTicket, EV(1, (ulong)AppId));
                         var f = Fields(body);
                         ownEresult = (int)GetU(f, 1, 2);
-                        DroidLog.Write("workshop: app ownership " + AppId + " -> EResult " + ownEresult + ", ticket " + (GetB(f, 3)?.Length ?? 0) + " bytes");
+                        int ticketLen = GetB(f, 3)?.Length ?? 0;
+                        DroidLog.Write("workshop: app ownership " + AppId + " -> EResult " + ownEresult + ", ticket " + ticketLen + " bytes");
+                        if (ownEresult == 1 && ticketLen <= 0)
+                        {
+                            DroidLog.Write("workshop: ownership ticket missing for app " + AppId);
+                            ownEresult = 0;
+                        }
+                        if (ownEresult == 1) SteamAuth.NoteOwnership();
                         return 0;
                     }
                 }
@@ -461,7 +454,6 @@ namespace QuasimorphDroid
                     return ownEresult > 0;
             }
         }
-#endif
 
         // ------------------------------------------------------------------ bundled mod folders
 
@@ -503,7 +495,6 @@ namespace QuasimorphDroid
             return d;
         }
 
-#if STEAM_LOGIN
         // ------------------------------------------------------------------ subscribed items (steam build)
 
         public static volatile bool SyncBusy;
@@ -825,7 +816,6 @@ namespace QuasimorphDroid
                 SyncStatus = "";
             }
         }
-#endif
 
         // ------------------------------------------------------------------ CM session
 
@@ -838,17 +828,7 @@ namespace QuasimorphDroid
             int _sessionId;
             long _nextJob = 1;
 
-#if !STEAM_LOGIN
-            /// <summary>Anonymous CM logon - only in the non-steam builds (arm64m / armv7).</summary>
-            public void Connect()
-            {
-                var eps = FetchEndpoints();
-                var body = Cat(EV(1, 65581), EV(3, 0), ES(6, "english"), EV(7, 4294967112));
-                Logon(eps, body, (ulong)AnonId, "workshop: anonymous logon ok");
-            }
-#endif
 
-#if STEAM_LOGIN
             /// <summary>Authenticated CM logon carrying the Steam refresh token as access_token.</summary>
             /// Authenticated CM logon carrying the Steam refresh token as CMsgClientLogon.access_token
             /// (reference: DroidDeck's Rust stores/src/steam/cm_client.rs build_logon_with_refresh_token:
@@ -875,7 +855,6 @@ namespace QuasimorphDroid
                     ES(108, token ?? ""));            // access_token (the refresh token)
                 Logon(eps, body, 0x0110000100000000UL, "workshop: authenticated logon ok");
             }
-#endif
 
             List<string> FetchEndpoints()
             {

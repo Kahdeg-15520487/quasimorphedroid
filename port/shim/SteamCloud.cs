@@ -1,4 +1,3 @@
-#if STEAM_LOGIN
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -640,4 +639,3 @@ namespace QuasimorphDroid
         }
     }
 }
-#endif

@@ -76,6 +76,10 @@ the full Unity editor installer. They are Unity player files, not Quasimorph con
 - only `assets/unity_obb_guid` (fixed in `port/datapack_guid.txt`) and a minimal
   `assets/bin/Data/boot.config`; **no game data**
 
+The APK checks its own signing certificate, embedded runtime-manifest hashes and the OBB's
+runtime profile at import and boot. **Steam login and game ownership are mandatory in every
+build**; there is no anonymous/non-Steam build or toggle. See [`port/INTEGRITY.md`](port/INTEGRITY.md).
+
 The APK is non-debuggable. On first run a local gitignored release-style key is generated at
 `keys/quasimorph-release.keystore` (override with `KEYSTORE`, `KS_PASS`, `KEY_ALIAS`, `KEY_PASS`).
 Use your real release key/CI secrets for public builds; never commit `keys/`.
@@ -150,6 +154,10 @@ Android 8+), targetSdk 33, arm64-v8a only.
 
 ## Notes
 
+- Steam login and ownership verification are enforced at build, import and runtime; saved sessions
+  require a live ownership-ticket check on every launch (no offline fallback).
+- `port/runtime-manifest.json` pins the shim/support hashes and OBB GUID; update it deliberately
+  when rebuilding those artifacts.
 - No Quasimorph files, saves, tokens or keystores are in this repository.
 - The thin APK is not listed on Recompa yet. A future `recompa.json` will use the Steam PC file
   requirements in `port/DATAPACK.md`.

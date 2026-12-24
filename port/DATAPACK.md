@@ -138,6 +138,15 @@ assets/port-version.txt              optional (build stamp for the overlay/PortM
 }
 ```
 
+### Integrity and Steam gate
+
+Steam login and Quasimorph ownership are mandatory in every build. Non-Steam code paths were
+removed from the shim source (no compile switch, environment variable or preference disables them),
+saved sessions require a live ownership-ticket check on every launch, and the APK/OBB/runtime each
+verify the expected Steam shim and support-library hashes through `port/runtime-manifest.json`,
+the launcher's `BuildIntegrity` checks, and the OBB runtime profile. See
+[`INTEGRITY.md`](INTEGRITY.md).
+
 ### Why the fixed GUID / manifest is important
 
 - The OBB is matched by `unity_obb_guid` (Unity 2021+, in 6000.6: APK `assets/unity_obb_guid`

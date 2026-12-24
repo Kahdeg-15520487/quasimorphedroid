@@ -1,4 +1,3 @@
-#if STEAM_LOGIN
 using System;
 using System.Collections.Generic;
 using System.Numerics;
@@ -49,8 +48,10 @@ namespace QuasimorphDroid
         // --- state the UI reads (volatile writes from the worker) ---
         public static volatile bool Initialized;
         public static volatile bool LoggedIn;
-        /// <summary>The login was checked with Steam this session (ownership ticket passed, or offline fallback).</summary>
+        /// <summary>The login and game ownership were confirmed by Steam in this session.</summary>
         public static volatile bool Verified;
+        /// <summary>Set only after a positive CMsgClientGetAppOwnershipTicket result with a ticket.</summary>
+        internal static volatile bool OwnershipConfirmed;
         public static volatile bool Busy;
         public static volatile LoginStage Stage = LoginStage.Idle;
         public static volatile string Status = "";
@@ -67,7 +68,10 @@ namespace QuasimorphDroid
         public static volatile bool RememberMe = true;
 
         /// <summary>True while the game must stay frozen and the login screen must be shown.</summary>
-        public static bool Blocked => !LoggedIn;
+        public static bool Blocked => !ReadyForGame;
+
+        /// <summary>The session has a live token, a verified login and a confirmed ownership ticket.</summary>
+        public static bool ReadyForGame => LoggedIn && Verified && OwnershipConfirmed && !string.IsNullOrEmpty(_token);
 
         static string _token;                       // the refresh token (never logged)
         static int _op;                             // current operation; bumping it stops the poll loop
@@ -83,6 +87,9 @@ namespace QuasimorphDroid
         {
             if (Initialized) return;
             Initialized = true;
+            OwnershipConfirmed = false;
+            Verified = false;
+            LoggedIn = false;
             Stage = LoginStage.Idle;
             try
             {
@@ -207,6 +214,7 @@ namespace QuasimorphDroid
             AccountName = "";
             SteamId = 0;
             Verified = false;
+            OwnershipConfirmed = false;
             LoggedIn = false;
             Busy = false;
             NeedCode = false;
@@ -232,8 +240,9 @@ namespace QuasimorphDroid
                 int er = SteamWorkshop.LogonAndCheckOwnership(token, AccountName, SteamId, out own);
                 if (er < 0)
                 {
-                    DroidLog.Write("steam: saved login could not be verified (offline) - keeping it");
-                    if (SteamAuth.LoggedIn) Verified = true;
+                    DroidLog.Write("steam: saved login could not be verified (offline)");
+                    RevokeSession("Could not verify your Steam login and Quasimorph ownership without a connection to Steam. Connect to the internet and sign in again.");
+                    return;
                 }
                 else if (er > 0)
                 {
@@ -249,6 +258,7 @@ namespace QuasimorphDroid
                 {
                     DroidLog.Write("steam: saved login accepted by Steam, game owned");
                     Status = "Signed in as " + AccountName;
+                    OwnershipConfirmed = true;
                     Verified = true;   // LaunchFlow takes it from here: cloud saves, then mods
                 }
             }
@@ -256,6 +266,11 @@ namespace QuasimorphDroid
             {
                 DroidLog.Write("steam: verify: " + e.GetType().Name + ": " + e.Message);
             }
+        }
+
+        internal static void NoteOwnership()
+        {
+            OwnershipConfirmed = true;
         }
 
         /// <summary>Message for a failed ownership check (CMsgClientGetAppOwnershipTicket eresult).</summary>
@@ -278,6 +293,7 @@ namespace QuasimorphDroid
             AccountName = "";
             SteamId = 0;
             Verified = false;
+            OwnershipConfirmed = false;
             LoggedIn = false;
             Busy = false;
             DroidLog.Write("steam: session rejected - showing login: " + message);
@@ -639,6 +655,7 @@ namespace QuasimorphDroid
                 Qr = null;
                 QrUrl = "";
                 Error = "";
+                OwnershipConfirmed = true;
                 Verified = true;
                 LoggedIn = true;       // LaunchFlow continues with the cloud + mods screens
                 Stage = LoginStage.Idle;
@@ -720,4 +737,3 @@ namespace QuasimorphDroid
         }
     }
 }
-#endif

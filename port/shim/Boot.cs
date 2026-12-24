@@ -14,6 +14,9 @@ namespace QuasimorphDroid
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         static void Init()
         {
+            // Freeze and gate before touching any packaged files. If later setup throws, the launch
+            // sequence must still remain in front of the game and must not fall through.
+            try { LaunchFlow.Begin(); } catch (Exception e) { DroidLog.Write(e); }
             try
             {
                 DroidLog.Write("boot v" + Version + " | " + SystemInfo.deviceModel + " | " +
@@ -24,16 +27,22 @@ namespace QuasimorphDroid
                 // the game reads GameData/** as plain files relative to the working directory
                 WorldData.EnsureExtracted();
                 PortMods.EnsureExtracted();
-#if STEAM_LOGIN
-                LaunchFlow.Begin();
-                SteamAuth.Init();
-#else
-                SteamWorkshop.CheckAutoFile();
-#endif
             }
             catch (Exception e)
             {
                 DroidLog.Write(e);
+            }
+            try { SteamAuth.Init(); }
+            catch (Exception e)
+            {
+                DroidLog.Write(e);
+                try { SteamAuth.Error = "Steam login failed to start: " + e.Message; } catch { }
+            }
+            RuntimeProfile.Check();
+            if (!RuntimeProfile.Ok)
+            {
+                DroidLog.Write("profile: " + RuntimeProfile.Message);
+                try { SteamAuth.Error = RuntimeProfile.Message; } catch { }
             }
         }
     }

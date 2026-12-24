@@ -60,9 +60,7 @@ namespace QuasimorphDroid
         {
             try
             {
-#if STEAM_LOGIN
                 if (LaunchFlow.GameBlocked) return false;      // launch screens / conflict dialog own the input
-#endif
                 var codes = MGSC.InputHelper._allKeyCodes;
                 for (int i = 0; i < codes.Length; i++)
                 {
@@ -81,9 +79,7 @@ namespace QuasimorphDroid
         /// <summary>PressAnyKeyScreen.Update replacement: a real key or any touch dismisses the title.</summary>
         public static bool TitleInputPressed()
         {
-#if STEAM_LOGIN
             if (LaunchFlow.GameBlocked) return false;          // not until the launch sequence is done / dialog closed
-#endif
             return AnyKeyboardKeyPressed() || Input.touchCount > 0;
         }
 

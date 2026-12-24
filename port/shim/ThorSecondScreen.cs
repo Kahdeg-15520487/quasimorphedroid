@@ -113,9 +113,7 @@ namespace QuasimorphDroid
 
         static bool GameReady()
         {
-#if STEAM_LOGIN
             try { if (LaunchFlow.Current != LaunchFlow.Stage.Ready) return false; } catch { }
-#endif
             try { return MGSC.SingletonMonoBehaviour<MGSC.UI>.Instance != null; }
             catch { return false; }
         }

@@ -1,4 +1,3 @@
-#if STEAM_LOGIN
 using System;
 using UnityEngine;
 
@@ -21,10 +20,10 @@ namespace QuasimorphDroid
         public enum Stage { Splash, Login, Cloud, Mods, Ready }
 
         public static volatile Stage Current = Stage.Splash;
-        public static bool Active => Current != Stage.Ready;
+        public static bool Active => Current != Stage.Ready || !RuntimeProfile.Ok;
 
-        /// <summary>True while the game must stay frozen / take no input (pre-game screens or conflict dialog).</summary>
-        public static bool GameBlocked => Active || SteamCloud.HasConflict;
+        /// <summary>True while the game must stay frozen / take no input (pre-game screens, launch profile or conflict dialog).</summary>
+        public static bool GameBlocked => Active || SteamCloud.HasConflict || !SteamAuth.ReadyForGame;
 
         const float SplashSeconds = 2.2f;
         const float CloudDonePause = 0.6f;
@@ -69,10 +68,17 @@ namespace QuasimorphDroid
         {
             float now = Time.realtimeSinceStartup;
 
+            if (!RuntimeProfile.Ok)
+            {
+                if (Current != Stage.Login) Enter(Stage.Login);
+                if (Time.timeScale != 0f) Time.timeScale = 0f;
+                return;
+            }
+
             if (Current == Stage.Ready)
             {
                 // signed out / session revoked while the game was running -> back to the sign-in screen
-                if (!SteamAuth.LoggedIn) Enter(Stage.Login);
+                if (!SteamAuth.ReadyForGame) Enter(Stage.Login);
                 return;
             }
 
@@ -85,16 +91,15 @@ namespace QuasimorphDroid
                 case Stage.Splash:
                     if (_splashAt < 0f) _splashAt = now;
                     if (now - _splashAt >= SplashSeconds)
-                        Enter(SteamAuth.LoggedIn ? Stage.Cloud : Stage.Login);
+                        Enter(SteamAuth.ReadyForGame ? Stage.Cloud : Stage.Login);
                     break;
 
                 case Stage.Login:
-                    if (SteamAuth.LoggedIn) Enter(Stage.Cloud);
+                    if (SteamAuth.ReadyForGame) Enter(Stage.Cloud);
                     break;
 
                 case Stage.Cloud:
-                    if (!SteamAuth.LoggedIn) { Enter(Stage.Login); break; }
-                    if (!SteamAuth.Verified) break;              // saved login still being verified / ownership
+                    if (!SteamAuth.ReadyForGame) { if (!SteamAuth.LoggedIn) Enter(Stage.Login); break; }
                     if (!_cloudStarted)
                     {
                         _cloudStarted = true;
@@ -111,7 +116,7 @@ namespace QuasimorphDroid
                     break;
 
                 case Stage.Mods:
-                    if (!SteamAuth.LoggedIn) { Enter(Stage.Login); break; }
+                    if (!SteamAuth.ReadyForGame) { if (!SteamAuth.LoggedIn) Enter(Stage.Login); break; }
                     if (!_modsStarted)
                     {
                         _modsStarted = true;
@@ -147,10 +152,14 @@ namespace QuasimorphDroid
 
         static void EnterReady()
         {
+            if (!RuntimeProfile.Ok || !SteamAuth.ReadyForGame)
+            {
+                Enter(Stage.Login);
+                return;
+            }
             Current = Stage.Ready;
             Time.timeScale = 1f;       // let the game's Bootstrap continue and load the synced mods
             DroidLog.Write("launch: ready - releasing the game");
         }
     }
 }
-#endif

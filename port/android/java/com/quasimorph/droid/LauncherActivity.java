@@ -6,6 +6,8 @@ import android.content.ContentResolver;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
+import android.content.pm.Signature;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
@@ -34,6 +36,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Locale;
 import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 import java.util.zip.ZipInputStream;
 
 /**
@@ -59,6 +62,7 @@ public class LauncherActivity extends Activity {
     private Button importButton;
     private Button playButton;
     private volatile boolean importing;
+    private boolean integrityOk = true;
     private File obbDir;
     private File canonicalObb;
 
@@ -66,7 +70,9 @@ public class LauncherActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         buildUi();
-        refreshState();
+        integrityOk = verifyInstallIdentity();
+        if (!integrityOk) showIntegrityFailure();
+        else refreshState();
     }
 
     @Override
@@ -194,7 +200,7 @@ public class LauncherActivity extends Activity {
     }
 
     private void refreshState() {
-        if (importing) return;
+        if (importing || !integrityOk) return;
         obbDir = getObbDir();
         canonicalObb = null;
         if (obbDir != null) {
@@ -229,7 +235,7 @@ public class LauncherActivity extends Activity {
     }
 
     private void pickImportFile() {
-        if (importing) return;
+        if (importing || !integrityOk) return;
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("*/*");
@@ -308,6 +314,7 @@ public class LauncherActivity extends Activity {
     }
 
     private String readApkGuid() throws IOException {
+        String guid;
         try (InputStream in = getAssets().open(GUID_ASSET)) {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             byte[] buf = new byte[256];
@@ -316,10 +323,14 @@ public class LauncherActivity extends Activity {
                 out.write(buf, 0, n);
                 if (out.size() > 256) throw new IOException("APK asset " + GUID_ASSET + " is too large");
             }
-            return new String(out.toByteArray(), StandardCharsets.US_ASCII).trim();
+            guid = new String(out.toByteArray(), StandardCharsets.US_ASCII).trim();
         } catch (IOException e) {
             throw new IOException("this APK is missing assets/" + GUID_ASSET + " (it was not built as a thin data-pack APK)", e);
         }
+        if (!BuildIntegrity.OBB_GUID.equals(guid)) {
+            throw new IOException("APK package profile does not match its OBB identifier");
+        }
+        return guid;
     }
 
     private void validateManifest(JSONObject m, String apkGuid) throws IOException {
@@ -331,9 +342,16 @@ public class LauncherActivity extends Activity {
             String obb = m.getString("obb");
             if (!BUNDLE_OBB_NAME.equals(obb)) throw new IOException("unexpected OBB entry name: " + obb);
             String guid = m.getString("obb_guid");
-            if (!apkGuid.equals(guid)) {
-                throw new IOException("data pack guid " + guid + " does not match this APK (" + apkGuid
+            if (!apkGuid.equals(guid) || !BuildIntegrity.OBB_GUID.equals(guid)) {
+                throw new IOException("data pack guid " + guid + " does not match this APK (" + BuildIntegrity.OBB_GUID
                         + "). Use a data pack made for this app version.");
+            }
+            if (m.optInt("steam_appid", -1) != BuildIntegrity.STEAM_APPID) {
+                throw new IOException("data pack profile does not identify the supported Steam app");
+            }
+            String shimSha = m.optString("shim_sha256", "").toLowerCase(Locale.ROOT);
+            if (!BuildIntegrity.SHIM_SHA256.equals(shimSha)) {
+                throw new IOException("data pack runtime does not match this app build. Use the data pack made for this release.");
             }
             long size = m.getLong("obb_size");
             if (size <= 0) throw new IOException("invalid OBB size in manifest: " + size);
@@ -468,6 +486,7 @@ public class LauncherActivity extends Activity {
                 throw new IOException("OBB SHA-256 mismatch: manifest says " + expected + ", read " + actual
                         + ". The file was changed or damaged; copy Quasimorph-data.zip again.");
             }
+            verifyPackPayload(temp, manifest);
             installAtomically(temp, target);
             SharedPreferences.Editor ed = getSharedPreferences(PREFS, MODE_PRIVATE).edit();
             ed.putString("sha256", actual);
@@ -485,6 +504,110 @@ public class LauncherActivity extends Activity {
         } catch (Exception e) {
             temp.delete();
             throw e;
+        }
+    }
+
+    private boolean verifyInstallIdentity() {
+        try {
+            PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), PackageManager.GET_SIGNATURES);
+            Signature[] signatures = info.signatures;
+            if (signatures == null) return false;
+            for (Signature signature : signatures) {
+                MessageDigest digest = MessageDigest.getInstance("SHA-256");
+                String cert = hex(digest.digest(signature.toByteArray()));
+                if (BuildIntegrity.CERT_SHA256.equalsIgnoreCase(cert)) return true;
+            }
+            return false;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private void showIntegrityFailure() {
+        importing = false;
+        statusView.setText("App verification failed");
+        detailsView.setText("This installation is not the official Quasimorph Android build. "
+                + "Reinstall the official APK from the release page.");
+        importButton.setEnabled(false);
+        playButton.setEnabled(false);
+    }
+
+    private void verifyPackPayload(File obb, JSONObject manifest) throws IOException {
+        try (ZipFile zip = new ZipFile(obb)) {
+            String profileText = readZipText(zip, "assets/quasimorph-runtime.json", 64 * 1024);
+            JSONObject rm;
+            try {
+                rm = new JSONObject(profileText);
+            } catch (Exception e) {
+                throw new IOException("data pack runtime profile is malformed: " + e.getMessage(), e);
+            }
+            if (rm.optInt("format", -1) != BuildIntegrity.PACK_FORMAT
+                    || !BuildIntegrity.PACK_KIND.equals(rm.optString("kind", ""))
+                    || !BuildIntegrity.PACKAGE_NAME.equals(rm.optString("package", ""))
+                    || !BuildIntegrity.OBB_GUID.equals(rm.optString("obb_guid", ""))
+                    || rm.optInt("steam_appid", -1) != BuildIntegrity.STEAM_APPID) {
+                throw new IOException("data pack runtime profile does not match this app build");
+            }
+            String shim = sha256Entry(zip, "assets/bin/Data/Managed/QuasimorphDroid.dll", 16 * 1024 * 1024);
+            if (!BuildIntegrity.SHIM_SHA256.equalsIgnoreCase(shim)
+                    || !shim.equalsIgnoreCase(rm.optString("shim_sha256", ""))) {
+                throw new IOException("data pack managed runtime does not match this release");
+            }
+            String harmony = sha256Entry(zip, "assets/bin/Data/Managed/0Harmony.dll", 16 * 1024 * 1024);
+            if (!harmony.equalsIgnoreCase(rm.optString("harmony_sha256", ""))) {
+                throw new IOException("data pack support library does not match this release");
+            }
+            String zstd = sha256Entry(zip, "assets/bin/Data/Managed/ZstdSharp.dll", 16 * 1024 * 1024);
+            if (!zstd.equalsIgnoreCase(rm.optString("zstd_sha256", ""))) {
+                throw new IOException("data pack compression library does not match this release");
+            }
+            requireEntry(zip, "assets/bin/Data/Managed/Assembly-CSharp.dll");
+            requireEntry(zip, "assets/GameData.zip");
+            requireEntry(zip, "assets/aa/catalog.bin");
+        } catch (IOException e) {
+            throw e;
+        } catch (Exception e) {
+            throw new IOException("data pack runtime could not be verified: " + e.getMessage(), e);
+        }
+    }
+
+    private static ZipEntry requireEntry(ZipFile zip, String name) throws IOException {
+        ZipEntry entry = zip.getEntry(name);
+        if (entry == null || entry.getSize() <= 0) throw new IOException("data pack is missing " + name);
+        return entry;
+    }
+
+    private static String readZipText(ZipFile zip, String name, int limit) throws IOException {
+        ZipEntry entry = requireEntry(zip, name);
+        if (entry.getSize() > limit) throw new IOException("data pack entry is too large: " + name);
+        try (InputStream in = zip.getInputStream(entry)) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                if (out.size() + n > limit) throw new IOException("data pack entry is too large: " + name);
+                out.write(buf, 0, n);
+            }
+            return new String(out.toByteArray(), StandardCharsets.UTF_8);
+        }
+    }
+
+    private static String sha256Entry(ZipFile zip, String name, long maxBytes) throws IOException {
+        ZipEntry entry = requireEntry(zip, name);
+        if (entry.getSize() > maxBytes) throw new IOException("data pack entry is too large: " + name);
+        try (InputStream in = zip.getInputStream(entry)) {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] buf = new byte[65536];
+            long total = 0;
+            int n;
+            while ((n = in.read(buf)) > 0) {
+                total += n;
+                if (total > maxBytes) throw new IOException("data pack entry is too large: " + name);
+                digest.update(buf, 0, n);
+            }
+            return hex(digest.digest());
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IOException("SHA-256 unavailable", e);
         }
     }
 
@@ -527,7 +650,7 @@ public class LauncherActivity extends Activity {
     }
 
     private void play() {
-        if (importing) return;
+        if (importing || !integrityOk) return;
         File gameObb = canonicalObb != null ? canonicalObb : findOrRenameExistingObb();
         if (gameObb == null || !gameObb.isFile() || gameObb.length() == 0) {
             showFailure("No game data is installed. Import Quasimorph-data.zip first.");

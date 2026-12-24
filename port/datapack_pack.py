@@ -58,7 +58,7 @@ def safe_arcname(name):
     return name
 
 
-def collect_files(assets_dir, gamedata, mods=None, extra=()):
+def collect_files(assets_dir, gamedata, mods=None, extra=(), runtime_manifest=None):
     """Return [(arcname, src_path)] for the OBB, after the guid entry."""
     assets_dir = os.path.abspath(assets_dir)
     if not os.path.isdir(assets_dir):
@@ -106,6 +106,9 @@ def collect_files(assets_dir, gamedata, mods=None, extra=()):
         if not os.path.isfile(src):
             fail('extra file not found: ' + src)
         add(arc, src)
+
+    if runtime_manifest is not None:
+        add('assets/quasimorph-runtime.json', runtime_manifest)
 
     # Must-have converted files. Catch an empty/partial android-data tree before packing 700 MB.
     names = {a for a, _ in entries}
@@ -227,6 +230,7 @@ def main():
     ap.add_argument('--source-fingerprint', default='')
     ap.add_argument('--unity-version', default='')
     ap.add_argument('--shim-sha256', default='')
+    ap.add_argument('--runtime-manifest', default=os.path.join(HERE, 'runtime-manifest.json'))
     ap.add_argument('--mods', help='optional mods.zip to embed as assets/mods.zip')
     ap.add_argument('--extra', action='append', default=[], metavar='ARCNAME=PATH')
     ap.add_argument('--converter', default='quasimorph-datapack 1')
@@ -237,7 +241,30 @@ def main():
     if not re.fullmatch(r'[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}', guid):
         fail('bad guid in %s: %r' % (args.guid_file, guid))
 
-    entries = collect_files(args.assets, args.gamedata, mods=args.mods, extra=args.extra)
+    try:
+        rm_bytes = open(args.runtime_manifest, 'rb').read()
+        rm = json.loads(rm_bytes.decode('utf-8'))
+    except Exception as e:
+        fail('runtime manifest unreadable: %s: %s' % (args.runtime_manifest, e))
+    for k in ('schema', 'format', 'kind', 'package', 'obb_guid', 'steam_appid',
+              'shim_sha256', 'zstd_sha256', 'harmony_sha256'):
+        if k not in rm:
+            fail('runtime manifest missing field ' + k)
+    if rm['schema'] != 1 or rm['format'] != 1 or rm['kind'] != 'quasimorph-data':
+        fail('runtime manifest format mismatch')
+    if rm['package'] != 'com.quasimorph.droid' or int(rm['steam_appid']) != 2059170:
+        fail('runtime manifest package/app mismatch')
+    if str(rm['obb_guid']).lower() != guid.lower():
+        fail('runtime manifest obb_guid does not match guid file')
+    for k in ('shim_sha256', 'zstd_sha256', 'harmony_sha256'):
+        if not re.fullmatch(r'[0-9a-f]{64}', str(rm[k])):
+            fail('runtime manifest invalid hash: ' + k)
+    if args.shim_sha256 and args.shim_sha256.lower() != str(rm['shim_sha256']).lower():
+        fail('--shim-sha256 does not match runtime manifest')
+    rm_sha = hashlib.sha256(rm_bytes).hexdigest()
+
+    entries = collect_files(args.assets, args.gamedata, mods=args.mods, extra=args.extra,
+                            runtime_manifest=rm_bytes)
     out = os.path.abspath(args.out)
     out_dir = os.path.dirname(out)
     if not os.path.isdir(out_dir):
@@ -264,7 +291,12 @@ def main():
             'source': 'Steam Windows (Quasimorph_Data + GameData)',
             'source_fingerprint': args.source_fingerprint,
             'unity_version': unity_version,
-            'shim_sha256': args.shim_sha256,
+            'package': str(rm['package']),
+            'steam_appid': int(rm['steam_appid']),
+            'shim_sha256': str(rm['shim_sha256']),
+            'zstd_sha256': str(rm['zstd_sha256']),
+            'harmony_sha256': str(rm['harmony_sha256']),
+            'runtime_manifest_sha256': rm_sha,
             'converter': args.converter,
             'created_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
         }

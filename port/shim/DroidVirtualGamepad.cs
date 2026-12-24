@@ -99,18 +99,14 @@ namespace QuasimorphDroid
 
         public static void SetAxis(int axisIndex, float value)
         {
-#if STEAM_LOGIN
             if (LaunchFlow.GameBlocked) value = 0f;   // frozen behind the launch screens / conflict dialog
-#endif
             var pad = Current;
             if (pad != null) pad.SetAxisValue(axisIndex, value);
         }
 
         public static void SetButton(int buttonIndex, bool down)
         {
-#if STEAM_LOGIN
             if (LaunchFlow.GameBlocked) down = false;
-#endif
             var pad = Current;
             if (pad != null) pad.SetButtonValue(buttonIndex, down);
         }

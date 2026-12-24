@@ -19,17 +19,11 @@
     <UnityAndroidDir>$(MSBuildThisFileDirectory)../../build/player64/Variations/il2cpp/Managed</UnityAndroidDir>
   </PropertyGroup>
 
-  <!-- The "mono arm64m steam" shim: same code, built with STEAM_LOGIN. The anonymous workshop
-       logon is compiled out and the app requires a Steam account login (QR / username+password) at
-       launch. Build with:  dotnet build -c Steam  (port/build64msteam.sh does this). -->
-  <PropertyGroup Condition="'$(Configuration)' == 'Steam'">
-    <DefineConstants>$(DefineConstants);STEAM_LOGIN</DefineConstants>
-  </PropertyGroup>
-
-  <!-- The "mono arm64m steam ayn thor" shim: Steam build + AYN Thor bottom-screen companion panel
-       (native Android Presentation driven from ThorSecondScreen.cs; see port/thor/java). -->
+  <!-- The shim always includes the Steam login/ownership gate. The SteamThor configuration
+       additionally enables the AYN Thor companion panel (native Android Presentation driven from
+       ThorSecondScreen.cs; see port/thor/java). -->
   <PropertyGroup Condition="'$(Configuration)' == 'SteamThor'">
-    <DefineConstants>$(DefineConstants);STEAM_LOGIN;THOR_DUAL</DefineConstants>
+    <DefineConstants>$(DefineConstants);THOR_DUAL</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup Condition="'$(Configuration)' == 'SteamThor'">

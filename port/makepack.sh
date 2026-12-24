@@ -140,8 +140,9 @@ MODULE=${MODULE:-$ROOT/build/player64/Variations/il2cpp/Managed}
 MONO_PROFILES=${MONO_PROFILES:-$ROOT/build/mono_profiles/unityjit-linux}
 HARMONY=${HARMONY:-$ROOT/build/harmony/0Harmony.452.merged.dll}
 CONVERTER=$ROOT/tools/portmaster-unity/convert
-SHIM_CONFIG=${SHIM_CONFIG:-SteamThor}
-SHIM_DIR=${SHIM_DIR:-$ROOT/port/shim/bin/$SHIM_CONFIG/netstandard2.1}
+RUNTIME_MANIFEST=$ROOT/port/runtime-manifest.json
+SHIM_CONFIG=SteamThor
+SHIM_DIR=$ROOT/port/shim/bin/SteamThor/netstandard2.1
 PATCHER=${PATCHER:-}
 PATCHER_EXE=$ROOT/port/patch/bin/patch-selfcontained
 
@@ -150,6 +151,25 @@ PATCHER_EXE=$ROOT/port/patch/bin/patch-selfcontained
 [ -d "$ROOT/port/patch" ] || die "port/patch missing"
 [ -f "$ROOT/port/datapack_pack.py" ] || die "datapack_pack.py missing"
 [ -f "$ROOT/port/datapack_guid.txt" ] || die "datapack_guid.txt missing"
+[ -f "$RUNTIME_MANIFEST" ] || die "port/runtime-manifest.json missing"
+MANIFEST_FIELDS=$("$PY" - "$RUNTIME_MANIFEST" <<'PYGEN'
+import json, re, sys
+m = json.load(open(sys.argv[1], encoding="utf-8"))
+if m.get("schema") != 1 or m.get("format") != 1 or m.get("kind") != "quasimorph-data":
+    raise SystemExit("runtime manifest schema/format mismatch")
+if m.get("package") != "com.quasimorph.droid" or m.get("steam_appid") != 2059170:
+    raise SystemExit("runtime manifest package/app mismatch")
+vals = []
+for k in ("shim_sha256", "zstd_sha256", "harmony_sha256"):
+    v = str(m.get(k, ""))
+    if not re.fullmatch(r"[0-9a-f]{64}", v):
+        raise SystemExit("runtime manifest missing/invalid " + k)
+    vals.append(v)
+print(" ".join(vals))
+PYGEN
+) || die "runtime manifest is invalid"
+read -r M_SHIM M_ZSTD M_HARMONY <<< "$MANIFEST_FIELDS"
+[ -n "$M_SHIM" ] && [ -n "$M_ZSTD" ] && [ -n "$M_HARMONY" ] || die "runtime manifest hashes missing"
 
 if [ ! -x "$HLSLCC" ]; then
   if [ -x "$ROOT/tools/portmaster-unity/tools/hlslcc/build.sh" ]; then
@@ -294,6 +314,9 @@ fi
 [ -f "$SHIM_DIR/ZstdSharp.dll" ] || die "ZstdSharp.dll missing at $SHIM_DIR/ZstdSharp.dll"
 SHIM_SHA=$(hash_file "$SHIM_DIR/QuasimorphDroid.dll")
 ZSTD_SHA=$(hash_file "$SHIM_DIR/ZstdSharp.dll")
+[ "$SHIM_SHA" = "$M_SHIM" ] || die "SteamThor shim hash does not match port/runtime-manifest.json (rebuild/update the manifest intentionally)"
+[ "$ZSTD_SHA" = "$M_ZSTD" ] || die "ZstdSharp hash does not match port/runtime-manifest.json"
+[ "$(hash_file "$HARMONY")" = "$M_HARMONY" ] || die "0Harmony hash does not match port/runtime-manifest.json"
 printf '   shim        %s (%s)\n' "$SHIM_CONFIG" "${SHIM_SHA:0:12}"
 
 # ---------------------------------------------------------------- stage: GameData.zip
@@ -364,6 +387,7 @@ fi
   --out "$OUT_ABS" \
   --source-data "$DATA" \
   --source-fingerprint "$FINGERPRINT" \
+  --runtime-manifest "$RUNTIME_MANIFEST" \
   --shim-sha256 "$SHIM_SHA" \
   --converter "quasimorph-datapack 1" ${EXTRA_ARGS[@]+"${EXTRA_ARGS[@]}"} > "$PACK_OUT" 2>&1 || { cat "$PACK_OUT" >&2; cat "$PACK_OUT" >> "$LOG"; die "packing failed"; }
 cat "$PACK_OUT" | tee -a "$LOG"

@@ -47,6 +47,10 @@ docker run --rm `
 # -> .\Quasimorph-data.zip
 ```
 
+The image verifies the shim/support hashes against `port/runtime-manifest.json`; the resulting
+OBB carries a runtime profile that the thin APK checks on import and on every boot. Steam login
+and ownership are mandatory in the app (no non-Steam or offline-verification build).
+
 The `/game` mount must be the **Quasimorph install folder** containing `Quasimorph_Data/` and
 `GameData/` (not just `Quasimorph_Data`). The `/out` mount receives `Quasimorph-data.zip` (785 MB
 for the current data), which the thin APK imports via its launcher.

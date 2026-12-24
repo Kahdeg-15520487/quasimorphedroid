@@ -83,6 +83,21 @@ fi
 
 GUID=$(tr -d '\r\n' < "$ROOT/port/datapack_guid.txt")
 [ -n "$GUID" ] || die "port/datapack_guid.txt is empty"
+RUNTIME_MANIFEST=$ROOT/port/runtime-manifest.json
+[ -f "$RUNTIME_MANIFEST" ] || die "port/runtime-manifest.json missing"
+"$PY" - "$RUNTIME_MANIFEST" "$GUID" <<'PYGEN' || die "runtime manifest check failed"
+import json, re, sys
+m = json.load(open(sys.argv[1], encoding="utf-8"))
+if m.get("schema") != 1 or m.get("format") != 1 or m.get("kind") != "quasimorph-data":
+    raise SystemExit("runtime manifest schema/format mismatch")
+if m.get("package") != "com.quasimorph.droid" or m.get("steam_appid") != 2059170:
+    raise SystemExit("runtime manifest package/app mismatch")
+if m.get("obb_guid") != sys.argv[2]:
+    raise SystemExit("runtime manifest obb_guid does not match datapack_guid.txt")
+for k in ("shim_sha256", "zstd_sha256", "harmony_sha256"):
+    if not re.fullmatch(r"[0-9a-f]{64}", str(m.get(k, ""))):
+        raise SystemExit("runtime manifest missing/invalid " + k)
+PYGEN
 
 # ---------------------------------------------------------------- staging
 rm -rf "$STAGE"
@@ -150,6 +165,17 @@ if [ ! -f "$KEYSTORE" ]; then
     ' || die "could not generate local signing key"
   chmod 600 "$KEYSTORE" 2>/dev/null || true
 fi
+
+CERT_SHA256=$(docker run --rm --user "$(id -u):$(id -g)" -v "$KEYDIR:/keys:ro" \
+  -e KS_PASS="$KS_PASS" -e KEY_ALIAS="$KEY_ALIAS" -e KEYBASE="$KEYBASE" "$IMAGE" bash -lc '
+    AP=/opt/unity/Editor/Data/PlaybackEngines/AndroidPlayer
+    "$AP/OpenJDK/bin/keytool" -list -v -keystore "/keys/$KEYBASE" -storepass "$KS_PASS" -alias "$KEY_ALIAS" 2>/dev/null
+  ' | sed -n 's/^[[:space:]]*SHA256:[[:space:]]*//p' | head -1 | tr -d ':' | tr -d '[:space:]' | tr 'A-F' 'a-f')
+[ "${#CERT_SHA256}" -eq 64 ] || die "could not read signing certificate fingerprint"
+
+"$PY" "$ROOT/port/build_integrity.py" "$RUNTIME_MANIFEST" \
+  "$STAGE/src/com/quasimorph/droid/BuildIntegrity.java" "$CERT_SHA256" \
+  || die "could not generate BuildIntegrity.java"
 
 # ---------------------------------------------------------------- build APK
 echo "== building thin APK in $IMAGE"

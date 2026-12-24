@@ -82,7 +82,6 @@ namespace QuasimorphDroid
         bool _modsOpen;
         string _modsQuery = "";
         TouchScreenKeyboard _modsKbd;
-#if STEAM_LOGIN
         // Steam login gate (mono arm64m steam build)
         bool _loginModePassword;
         string _loginAccount = "";
@@ -109,7 +108,6 @@ namespace QuasimorphDroid
         GUIStyle _lfTitle, _lfSub, _lfBody, _lfSmallLeft, _lfSmallCenter, _lfErr, _lfPct, _lfBtn, _lfVer;
         GUIStyle _lfBrand, _lfBrandShadow, _lfSplashSub;
         Texture2D _lfBackdrop;
-#endif
         float _fps;
         int _frames;
         float _fpsTimer;
@@ -150,13 +148,11 @@ namespace QuasimorphDroid
 #if THOR_DUAL
             _thorToggleStyle = null;
 #endif
-#if STEAM_LOGIN
             _lgBlue = null; _lgGrey = null; _lgWhite = null; _lgPh = null; _lgSmall = null; _lgSmallLeft = null;
             _lgErr = null; _lgBrand = null; _lgBrandR = null; _lgBtnText = null; _lgLink = null; _lgCheck = null; _lgVersion = null;
             _ccTitle = null; _ccBody = null; _ccCardTitle = null; _ccCardSub = null; _ccNote = null; _ccCancel = null; _ccBang = null;
             _lfTitle = null; _lfSub = null; _lfBody = null; _lfSmallLeft = null; _lfSmallCenter = null; _lfErr = null; _lfPct = null;
             _lfBtn = null; _lfVer = null; _lfBrand = null; _lfBrandShadow = null; _lfSplashSub = null;
-#endif
 
             BuildGamepad();
             _layoutReady = true;
@@ -298,23 +294,17 @@ namespace QuasimorphDroid
             E2eProbe.Tick();
             E2eInput.Tick();
             PollModsKeyboard();
-#if STEAM_LOGIN
             SteamAuth.PumpMainThread();
             LaunchFlow.Tick();
             TickLoginGate();
             SteamCloud.Tick();
             SteamWorkshop.TickSubscriptions();
-#endif
             // stand in for Steam Workshop discovery: offers the mod folders (and ends Bootstrap's
             // 10 s "Awaiting Steam Workshop response" wait on the first launch frames). In the
             // steam build this happens only after the launch sequence (login -> cloud saves ->
             // subscribed mods) so the mods downloaded there load in this same launch; the game
             // clock is held at 0 meanwhile (LaunchFlow).
-#if STEAM_LOGIN
             if (!PortMods.Injected && LaunchFlow.Current == LaunchFlow.Stage.Ready) PortMods.Tick();
-#else
-            if (!PortMods.Injected) PortMods.Tick();
-#endif
             // retry until the main menu is actually shown: the game's ModdingButton only exists and
             // is active from then on (before that, MainMenuScreen is instantiated but inactive)
             MaybeUnclipModdingButton();
@@ -336,7 +326,6 @@ namespace QuasimorphDroid
             HandleThorToggleTouch();
 #endif
 
-#if STEAM_LOGIN
             if (LaunchFlow.GameBlocked)
             {
                 // the launch screens / conflict dialog own all input: no virtual pad, game frozen (TickLoginGate)
@@ -344,7 +333,6 @@ namespace QuasimorphDroid
                 OverlayOwnsMouse = false;
             }
             else
-#endif
             if (DroidPlatform.OnScreenGamepad && !E2eInput.Active) HandleTouches();
             else OverlayOwnsMouse = false;
             UpdateFps();
@@ -815,7 +803,6 @@ namespace QuasimorphDroid
             EnsureResources();
             GUI.depth = -1000;
 
-#if STEAM_LOGIN
             // Pre-game launch sequence: splash -> Steam sign-in (if needed) -> Steam Cloud save
             // reconciliation (cloud conflict dialog on top of it) -> subscribed mods progress.
             if (LaunchFlow.Current != LaunchFlow.Stage.Ready)
@@ -833,7 +820,6 @@ namespace QuasimorphDroid
                 DrawCloudConflict();
                 return;
             }
-#endif
 
             // A connected physical controller is driven by Rewired's own Android input source; the
             // touch gamepad must not be drawn (and must not take touches) at the same time.
@@ -865,12 +851,8 @@ namespace QuasimorphDroid
 #if THOR_DUAL
             DrawThorOptionsToggle();
 #endif
-#if !STEAM_LOGIN
-            DrawModsUi();
-#endif
         }
 
-#if STEAM_LOGIN
         // ------------------------------------------------------------------ steam login gate
 
         void TickLoginGate()
@@ -1747,7 +1729,6 @@ namespace QuasimorphDroid
             tex.hideFlags = HideFlags.HideAndDontSave;
             return tex;
         }
-#endif
 
         // ------------------------------------------------------------------ workshop downloader
 
@@ -1808,7 +1789,6 @@ namespace QuasimorphDroid
 
             GUI.Label(new Rect(x, y, w, 26 * s), "Download from the Steam Workshop", _modTitleStyle);
             y += 32 * s;
-#if STEAM_LOGIN
             if (SteamAuth.LoggedIn)
             {
                 GUI.Label(new Rect(x, y + 2 * s, w - 150 * s, 20 * s), "Steam account: " + SteamAuth.AccountName, _modLblStyle);
@@ -1842,7 +1822,6 @@ namespace QuasimorphDroid
                     y += rh + 4 * s;
                 }
             }
-#endif
 
             if (!SteamWorkshop.Busy)
             {
@@ -1947,11 +1926,6 @@ namespace QuasimorphDroid
 
         void DrawHudText()
         {
-#if !STEAM_LOGIN
-            DrawFps();
-            var stamp = "port " + PortVersion.Text;
-            GUI.Label(new Rect(Screen.width - 330 * _scale, 6 * _scale, 322 * _scale, 24 * _scale), stamp, _small);
-#else
             // Steam account label + sign-out button: only on the main menu, nothing else in the HUD.
             if (SteamAuth.LoggedIn && CheckMainMenu())
             {
@@ -1964,7 +1938,6 @@ namespace QuasimorphDroid
                     _modsOpen = false;
                 }
             }
-#endif
         }
 
 #if THOR_DUAL

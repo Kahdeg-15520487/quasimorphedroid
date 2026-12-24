@@ -15,6 +15,7 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 STAGE=$ROOT/build/tmp/datapack-tools/Quasimorph-datapack-tools
 OUT=${OUT:-$ROOT/dist/Quasimorph-datapack-tools.zip}
+PY=${PY:-python3}
 
 die() { echo "make-datapack-tools: $*" >&2; exit 1; }
 need_dir() { [ -d "$1" ] || die "missing $1 (complete the developer build prerequisites first)"; }
@@ -26,6 +27,7 @@ need_file "$ROOT/build/harmony/0Harmony.452.merged.dll"
 need_file "$ROOT/build/hlslcc/pmhlslcc"
 need_file "$ROOT/port/shim/bin/SteamThor/netstandard2.1/QuasimorphDroid.dll"
 need_file "$ROOT/port/shim/bin/SteamThor/netstandard2.1/ZstdSharp.dll"
+need_file "$ROOT/port/runtime-manifest.json"
 PATCHER=$(ls "$ROOT"/port/patch/bin/Release/net*/patch.dll 2>/dev/null | head -1 || true)
 [ -n "$PATCHER" ] || die "port/patch prebuilt patch.dll missing"
 
@@ -33,8 +35,25 @@ rm -rf "$STAGE"
 mkdir -p "$STAGE"/port/patch "$STAGE"/port/shim/bin/SteamThor/netstandard2.1 "$STAGE"/tools/portmaster-unity \
          "$STAGE"/build/player64 "$STAGE"/build/mono_profiles "$STAGE"/build/harmony "$STAGE"/build/hlslcc
 
+"$PY" - "$ROOT/port/runtime-manifest.json" \
+  "$ROOT/port/shim/bin/SteamThor/netstandard2.1/QuasimorphDroid.dll" \
+  "$ROOT/port/shim/bin/SteamThor/netstandard2.1/ZstdSharp.dll" \
+  "$ROOT/build/harmony/0Harmony.452.merged.dll" <<'PYGEN' || die "runtime manifest hashes do not match the staged tools"
+import hashlib, json, sys
+m = json.load(open(sys.argv[1], encoding="utf-8"))
+def sha(p):
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+for key, path in (("shim_sha256", sys.argv[2]), ("zstd_sha256", sys.argv[3]), ("harmony_sha256", sys.argv[4])):
+    if str(m.get(key, "")) != sha(path):
+        raise SystemExit("%s does not match runtime-manifest.json" % key)
+PYGEN
+
 # --- scripts used by makepack.sh
-for f in makepack.sh datapack_pack.py datapack_guid.txt convert.sh convert.json overlay.sh \
+for f in makepack.sh datapack_pack.py datapack_guid.txt runtime-manifest.json convert.sh convert.json overlay.sh \
          makemanaged.sh androiddata64m.sh gamedata.sh delink.sh playersettings.py cubemapfix.py shaderfix.py \
          catalogcrc.py gen_metadata.py winbcl.py player64.sh; do
   need_file "$ROOT/port/$f"
