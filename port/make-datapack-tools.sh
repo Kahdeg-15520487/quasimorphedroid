@@ -38,7 +38,7 @@ mkdir -p "$STAGE"/port/patch "$STAGE"/port/shim/bin/SteamThor/netstandard2.1 "$S
 "$PY" - "$ROOT/port/runtime-manifest.json" \
   "$ROOT/port/shim/bin/SteamThor/netstandard2.1/QuasimorphDroid.dll" \
   "$ROOT/port/shim/bin/SteamThor/netstandard2.1/ZstdSharp.dll" \
-  "$ROOT/build/harmony/0Harmony.452.merged.dll" <<'PYGEN' || die "runtime manifest hashes do not match the staged tools"
+  "$ROOT/build/harmony/0Harmony.452.merged.dll" <<'PYGEN' || die "tool bundle components do not match this build"
 import hashlib, json, sys
 m = json.load(open(sys.argv[1], encoding="utf-8"))
 def sha(p):
@@ -49,7 +49,7 @@ def sha(p):
     return h.hexdigest()
 for key, path in (("shim_sha256", sys.argv[2]), ("zstd_sha256", sys.argv[3]), ("harmony_sha256", sys.argv[4])):
     if str(m.get(key, "")) != sha(path):
-        raise SystemExit("%s does not match runtime-manifest.json" % key)
+        raise SystemExit("tool bundle mismatch")
 PYGEN
 
 # --- scripts used by makepack.sh

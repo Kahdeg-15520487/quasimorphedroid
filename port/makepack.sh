@@ -314,9 +314,9 @@ fi
 [ -f "$SHIM_DIR/ZstdSharp.dll" ] || die "ZstdSharp.dll missing at $SHIM_DIR/ZstdSharp.dll"
 SHIM_SHA=$(hash_file "$SHIM_DIR/QuasimorphDroid.dll")
 ZSTD_SHA=$(hash_file "$SHIM_DIR/ZstdSharp.dll")
-[ "$SHIM_SHA" = "$M_SHIM" ] || die "SteamThor shim hash does not match port/runtime-manifest.json (rebuild/update the manifest intentionally)"
-[ "$ZSTD_SHA" = "$M_ZSTD" ] || die "ZstdSharp hash does not match port/runtime-manifest.json"
-[ "$(hash_file "$HARMONY")" = "$M_HARMONY" ] || die "0Harmony hash does not match port/runtime-manifest.json"
+[ "$SHIM_SHA" = "$M_SHIM" ] || die "tool bundle mismatch (shim); use the matching Quasimorph data-pack tools"
+[ "$ZSTD_SHA" = "$M_ZSTD" ] || die "tool bundle mismatch (support library); use the matching Quasimorph data-pack tools"
+[ "$(hash_file "$HARMONY")" = "$M_HARMONY" ] || die "tool bundle mismatch (support library); use the matching Quasimorph data-pack tools"
 printf '   shim        %s (%s)\n' "$SHIM_CONFIG" "${SHIM_SHA:0:12}"
 
 # ---------------------------------------------------------------- stage: GameData.zip

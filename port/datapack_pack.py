@@ -260,7 +260,7 @@ def main():
         if not re.fullmatch(r'[0-9a-f]{64}', str(rm[k])):
             fail('runtime manifest invalid hash: ' + k)
     if args.shim_sha256 and args.shim_sha256.lower() != str(rm['shim_sha256']).lower():
-        fail('--shim-sha256 does not match runtime manifest')
+        fail('tool component hash mismatch')
     rm_sha = hashlib.sha256(rm_bytes).hexdigest()
 
     entries = collect_files(args.assets, args.gamedata, mods=args.mods, extra=args.extra,

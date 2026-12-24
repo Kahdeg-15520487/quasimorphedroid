@@ -138,14 +138,12 @@ assets/port-version.txt              optional (build stamp for the overlay/PortM
 }
 ```
 
-### Integrity and Steam gate
+### Steam gate and compatibility
 
-Steam login and Quasimorph ownership are mandatory in every build. Non-Steam code paths were
-removed from the shim source (no compile switch, environment variable or preference disables them),
-saved sessions require a live ownership-ticket check on every launch, and the APK/OBB/runtime each
-verify the expected Steam shim and support-library hashes through `port/runtime-manifest.json`,
-the launcher's `BuildIntegrity` checks, and the OBB runtime profile. See
-[`INTEGRITY.md`](INTEGRITY.md).
+Steam login and Quasimorph ownership are mandatory in every build; there is no compile switch,
+environment variable or preference that disables them. Saved sessions require a live ownership-ticket
+check on every launch, and data packs must match the app build (mismatched packs are rejected at
+import and boot).
 
 ### Why the fixed GUID / manifest is important
 
