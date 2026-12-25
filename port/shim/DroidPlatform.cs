@@ -67,26 +67,20 @@ namespace QuasimorphDroid
         }
 
         /// <summary>
-        /// Raw scan of InputHelper._allKeyCodes (Mouse0..Mouse6 included) with Input.GetKey.
-        /// Kept separate from the auto-detect answer because physical controllers can inject
-        /// keyboard-looking keys: Android/Unity reports some triggers (LT / LeftShoulder2) as a
-        /// keyboard KeyCode too. If that reaches InputController.Update while Mode is Controller,
-        /// its else-if branch flips the game to KeyboardAndMouse, so the trigger never reaches
-        /// "Aim" and the game stops acting like a controller game.
-        ///
-        /// Touch is also mirrored as mouse button 0, so "mouse down" was true for any finger on the
-        /// screen and holding an on-screen gamepad button flipped the input mode every frame.
-        /// Only real keyboard keys are returned here; mouse reading itself stays on UnityEngine.Input.
+        /// Scan InputHelper._allKeyCodes with Input.GetKey. On Android a touch is mirrored as
+        /// mouse button 0, so mouse keys (Mouse0..Mouse6) are skipped while touches are present;
+        /// a real mouse with no touch still counts when the caller allows it.
         /// </summary>
-        static bool RawKeyboardKeyPressed(bool skipMouse)
+        static bool RawKeyboardKeyPressed(bool skipMouseDuringTouch)
         {
             try
             {
                 var codes = MGSC.InputHelper._allKeyCodes;
+                bool touching = skipMouseDuringTouch && Input.touchCount > 0;
                 for (int i = 0; i < codes.Length; i++)
                 {
                     var k = codes[i];
-                    if (skipMouse && k >= KeyCode.Mouse0 && k <= KeyCode.Mouse6) continue;
+                    if (touching && k >= KeyCode.Mouse0 && k <= KeyCode.Mouse6) continue;
                     if (Input.GetKey(k)) return true;
                 }
             }
@@ -98,19 +92,19 @@ namespace QuasimorphDroid
         }
 
         /// <summary>
-        /// Replacement for MGSC.InputController.AnyKeyboardOrMouseKeyPressed. On the physical
-        /// controller path (Rewired's Android source), ignore keyboard auto-detection entirely:
-        /// Android can report gamepad triggers as keyboard keys, which would flip the mode to
-        /// KeyboardAndMouse mid-raid and break LT / target-mode (and other controller actions).
-        /// The on-screen gamepad path still lets a real keyboard switch the mode; a keyboard or
-        /// touch outside the pad also switches while no physical controller was detected.
+        /// Replacement for MGSC.InputController.AnyKeyboardOrMouseKeyPressed. Android/Unity can
+        /// report a physical controller trigger (LT / LeftShoulder2) as a keyboard key too; if
+        /// that reaches InputController.Update while Mode is Controller, its else-if branch flips
+        /// the game to KeyboardAndMouse, so Aim/target selection never fires. The MCM setting
+        /// "Enable keyboard and mouse" is off by default and gates this auto-detect; turn it on
+        /// to let a keyboard or real mouse switch the input mode on either path.
         /// </summary>
         public static bool AnyKeyboardKeyPressed()
         {
 #if STEAM_LOGIN
             if (LaunchFlow.GameBlocked) return false;      // launch screens / conflict dialog own the input
 #endif
-            if (!OnScreenGamepad) return false;             // physical controller owns auto-detect
+            if (!DroidSettings.KeyboardMouseEnabled) return false;
             return RawKeyboardKeyPressed(true);
         }
 

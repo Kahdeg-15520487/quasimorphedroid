@@ -10,10 +10,12 @@ using UnityEngine.UI;
 namespace QuasimorphDroid
 {
     /// <summary>
-    /// Player-facing screen scaling settings. Simple mode picks one of the five screen presets
-    /// (auto-detected at each launch, with a session-only manual override). Advanced mode exposes
-    /// Custom preset 6 with UI, text, gamepad and item-tooltip percentages. MCM gets the page
-    /// "Quasimorph Android"; without MCM a small Options-screen fallback changes the tooltip sizes.
+    /// Player-facing screen scaling and input settings. Simple mode picks one of the five screen
+    /// presets (auto-detected at each launch, or a manual preset saved in MCM). Advanced mode
+    /// exposes Custom preset 6 with UI, text, gamepad and item-tooltip percentages. The keyboard
+    /// and mouse auto-detect switch is off by default so physical controllers keep Controller
+    /// input mode. MCM gets the page "Quasimorph Android"; without MCM a small Options-screen
+    /// fallback changes the tooltip sizes.
     /// </summary>
     public static class DroidSettings
     {
@@ -22,6 +24,7 @@ namespace QuasimorphDroid
         public const int CustomPreset = 6;
 
         const string ModeKey = "ScaleMode", PresetKey = "ScalePreset";
+        const string KeyboardMouseKey = "KeyboardMouseEnabled";
         const string UiKey = "UiScalePercent", TextKey = "TextScalePercent", GamepadKey = "GamepadScalePercent";
         const string ArsenalKey = "ArsenalTooltipPercent", RaidKey = "RaidTooltipPercent";
         const string ModeSimple = "Simple", ModeAdvanced = "Advanced";
@@ -44,6 +47,7 @@ namespace QuasimorphDroid
 
         static int _customUi = ScaleDefault, _customText = ScaleDefault, _customGamepad = ScaleDefault;
         static int _customArsenal = TooltipDefault, _customRaid = TooltipDefault;
+        static bool _keyboardMouse; // opt-in: allows keyboard/mouse auto-detect, off by default
 
         public static bool InMcm { get; private set; }
         public static string Mode { get; private set; } = ModeSimple;
@@ -56,6 +60,7 @@ namespace QuasimorphDroid
         public static int GamepadPercent { get; private set; } = ScaleDefault;
         public static int ArsenalPercent { get; private set; } = TooltipDefault;
         public static int RaidPercent { get; private set; } = TooltipDefault;
+        public static bool KeyboardMouseEnabled { get; private set; } = false;
 
         public static float UiScale => UiPercent / 100f;
         public static float TextScale => TextPercent / 100f;
@@ -98,6 +103,7 @@ namespace QuasimorphDroid
             _customGamepad = ReadScale(GamepadKey);
             _customArsenal = ReadTooltip(ArsenalKey);
             _customRaid = ReadTooltip(RaidKey);
+            _keyboardMouse = PlayerPrefs.GetInt(KeyboardMouseKey, 0) != 0;
             DetectedPreset = DetectPreset();
             _savedPreset = Clamp(PlayerPrefs.GetInt(PresetKey, 0), 0, CustomPreset);
             if (Mode == ModeAdvanced) { _savedPreset = CustomPreset; CurrentPreset = CustomPreset; }
@@ -125,6 +131,7 @@ namespace QuasimorphDroid
                 ArsenalPercent = TooltipDefault;
                 RaidPercent = TooltipDefault;
             }
+            KeyboardMouseEnabled = _keyboardMouse;
             DroidOverlay.ArsenalTooltipScale = ArsenalPercent / 100f;
             DroidOverlay.RaidTooltipScale = RaidPercent / 100f;
         }
@@ -140,6 +147,8 @@ namespace QuasimorphDroid
             WriteInt(GamepadKey, _customGamepad, ScaleDefault);
             WriteInt(ArsenalKey, _customArsenal, TooltipDefault);
             WriteInt(RaidKey, _customRaid, TooltipDefault);
+            if (_keyboardMouse) PlayerPrefs.SetInt(KeyboardMouseKey, 1);
+            else PlayerPrefs.DeleteKey(KeyboardMouseKey);
             PlayerPrefs.Save();
         }
 
@@ -165,9 +174,10 @@ namespace QuasimorphDroid
 
         /// <summary>Applied by MCM's Save callback. Simple mode uses the chosen preset for this session;
         /// Advanced mode uses Custom preset 6 with the saved custom values.</summary>
-        static void SaveFromMcm(string mode, int preset, int ui, int text, int gamepad, int arsenal, int raid)
+        static void SaveFromMcm(string mode, int preset, int ui, int text, int gamepad, int arsenal, int raid, bool keyboardMouse)
         {
             Mode = mode == ModeAdvanced ? ModeAdvanced : ModeSimple;
+            _keyboardMouse = keyboardMouse;
             _customUi = Clamp(ui, ScaleMin, ScaleMax);
             _customText = Clamp(text, ScaleMin, ScaleMax);
             _customGamepad = Clamp(gamepad, ScaleMin, ScaleMax);
@@ -204,7 +214,8 @@ namespace QuasimorphDroid
                                    + (Mode == ModeAdvanced
                                        ? (", custom ui=" + _customUi + "/text=" + _customText + "/pad=" + _customGamepad)
                                        : "")
-                                   + ", arsenal=" + _customArsenal + "%, raid=" + _customRaid + "%");
+                                   + ", arsenal=" + _customArsenal + "%, raid=" + _customRaid + "%"
+                                   + ", keyboardMouse=" + KeyboardMouseEnabled);
                 }
                 catch (Exception e)
                 {
@@ -255,6 +266,12 @@ namespace QuasimorphDroid
                 rows.Add(o);
                 return o;
             }
+            object AddToggle(string key, bool value, string header, bool def, string help, string label)
+            {
+                object o = Activator.CreateInstance(row, key, value, header, def, help, label);
+                rows.Add(o);
+                return o;
+            }
 
             var modes = new List<object> { ModeSimple, ModeAdvanced };
             var presets = new List<object>();
@@ -270,6 +287,10 @@ namespace QuasimorphDroid
             AddDropdown(PresetKey, presetValue, "SCREEN PROFILE", presetDefault,
                 "Five screen presets. Auto (detect) follows the connected screen on each launch; a manual preset is saved in MCM and restored on the next launch. Custom 6 is used in Advanced mode.",
                 "Screen preset", presets);
+
+            AddToggle(KeyboardMouseKey, _keyboardMouse, "INPUT", false,
+                "Allow a physical keyboard or mouse to switch the game to Keyboard and Mouse mode. Off by default so a controller (including its trigger buttons) always stays in Controller mode; turn on if you want keyboard/mouse controls alongside a controller.",
+                "Enable keyboard and mouse");
 
             AddRange(UiKey, _customUi, "CUSTOM PRESET 6", ScaleDefault,
                 "Scales game menus and HUD. Used by Custom preset 6 in Advanced mode.", "UI scale, %", ScaleMin, ScaleMax);
@@ -303,6 +324,18 @@ namespace QuasimorphDroid
             try { return Convert.ToInt32(v); } catch { return fallback; }
         }
 
+        static bool GetBool(Dictionary<string, object> values, string key, bool fallback)
+        {
+            object v;
+            if (values == null || !values.TryGetValue(key, out v) || v == null) return fallback;
+            if (v is bool) return (bool)v;
+            string s = v.ToString();
+            if (bool.TryParse(s, out bool b)) return b;
+            int n;
+            if (int.TryParse(s, out n)) return n != 0;
+            return fallback;
+        }
+
         static int GetPresetIndex(string value, int fallback)
         {
             if (!string.IsNullOrEmpty(value))
@@ -328,7 +361,8 @@ namespace QuasimorphDroid
                     GetInt(values, TextKey, _customText),
                     GetInt(values, GamepadKey, _customGamepad),
                     GetInt(values, ArsenalKey, _customArsenal),
-                    GetInt(values, RaidKey, _customRaid));
+                    GetInt(values, RaidKey, _customRaid),
+                    GetBool(values, KeyboardMouseKey, KeyboardMouseEnabled));
                 return true;
             }
             catch (Exception e)
