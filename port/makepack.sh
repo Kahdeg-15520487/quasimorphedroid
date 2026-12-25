@@ -364,6 +364,8 @@ fi
 ASSETS=$ROOT/build/android64m/workspace/assets
 [ -f "$ASSETS/bin/Data/globalgamemanagers" ] || die "converted data missing at $ASSETS/bin/Data (run without --repack)"
 [ -f "$ROOT/build/GameData.zip" ] || die "GameData.zip missing; run without --repack"
+# Cached and --repack workspaces can predate the verified shim.
+cp "$SHIM_DIR/QuasimorphDroid.dll" "$ASSETS/bin/Data/Managed/QuasimorphDroid.dll" || die "cannot stage runtime shim"
 OUT_ABS=$("$PY" -c 'import os,sys; print(os.path.abspath(sys.argv[1]))' "$OUT")
 mkdir -p "$(dirname "$OUT_ABS")"
 say "pack: Quasimorph-data.zip (OBB + manifest)"

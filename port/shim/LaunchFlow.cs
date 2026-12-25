@@ -33,6 +33,7 @@ namespace QuasimorphDroid
         static float _splashAt = -1f;
         static float _enterAt = -1f;
         static float _doneAt = -1f;
+        static float _lastProbeAt = -1f;
         static bool _cloudStarted;
         static bool _modsStarted;
 
@@ -78,7 +79,21 @@ namespace QuasimorphDroid
             if (Current == Stage.Ready)
             {
                 // signed out / session revoked while the game was running -> back to the sign-in screen
-                if (!SteamAuth.ReadyForGame) Enter(Stage.Login);
+                if (!SteamAuth.ReadyForGame)
+                {
+                    if (Time.timeScale != 0f) Time.timeScale = 0f;
+                    Enter(Stage.Login);
+                    return;
+                }
+                if (_lastProbeAt < 0f || now - _lastProbeAt >= 1.5f)
+                {
+                    _lastProbeAt = now;
+                    if (!SteamAuth.ConfirmNativeReady())
+                    {
+                        if (Time.timeScale != 0f) Time.timeScale = 0f;
+                        Enter(Stage.Login);
+                    }
+                }
                 return;
             }
 
@@ -90,12 +105,15 @@ namespace QuasimorphDroid
             {
                 case Stage.Splash:
                     if (_splashAt < 0f) _splashAt = now;
+                    // A restored login is still being checked with Steam: stay on the splash
+                    // instead of flashing the sign-in form (the game remains blocked).
+                    if (SteamAuth.Verifying) break;
                     if (now - _splashAt >= SplashSeconds)
-                        Enter(SteamAuth.ReadyForGame ? Stage.Cloud : Stage.Login);
+                        Enter(SteamAuth.ConfirmNativeReady() ? Stage.Cloud : Stage.Login);
                     break;
 
                 case Stage.Login:
-                    if (SteamAuth.ReadyForGame) Enter(Stage.Cloud);
+                    if (SteamAuth.ConfirmNativeReady()) Enter(Stage.Cloud);
                     break;
 
                 case Stage.Cloud:
@@ -152,11 +170,12 @@ namespace QuasimorphDroid
 
         static void EnterReady()
         {
-            if (!RuntimeProfile.Ok || !SteamAuth.ReadyForGame)
+            if (!RuntimeProfile.Ok || !SteamAuth.ConfirmNativeReady())
             {
                 Enter(Stage.Login);
                 return;
             }
+            _lastProbeAt = Time.realtimeSinceStartup;
             Current = Stage.Ready;
             Time.timeScale = 1f;       // let the game's Bootstrap continue and load the synced mods
             DroidLog.Write("launch: ready - releasing the game");

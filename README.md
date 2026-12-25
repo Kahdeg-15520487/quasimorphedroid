@@ -146,8 +146,10 @@ In the launcher:
    `Android/obb/com.quasimorph.droid/main.<versionCode>.com.quasimorph.droid.obb`, and shows
    detailed plain errors if anything does not match.
 3. **Play** starts `UnityPlayerActivity`. On APK updates the launcher renames an existing OBB to the
-   new `versionCode` filename; the data pack does not need rebuilding when only the APK changes
-   (until the guid/format or game version changes).
+   new `versionCode` filename. The data pack must be rebuilt whenever the app's pinned runtime files
+   change (`QuasimorphDroid.dll`, `0Harmony.dll` or `ZstdSharp.dll` in `port/runtime-manifest.json`),
+   or when the guid/format or game version changes; `port/makepack.sh` rejects a tool bundle whose
+   shim hash does not match the pin.
 
 The Android package is `com.quasimorph.droid`, minSdk 25 (Android 7.1; Recompa launcher targets
 Android 8+), targetSdk 33, arm64-v8a only.

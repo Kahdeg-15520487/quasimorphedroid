@@ -32,13 +32,13 @@ namespace QuasimorphDroid
             {
                 DroidLog.Write(e);
             }
+            RuntimeProfile.Check();
             try { SteamAuth.Init(); }
             catch (Exception e)
             {
                 DroidLog.Write(e);
                 try { SteamAuth.Error = "Steam login failed to start: " + e.Message; } catch { }
             }
-            RuntimeProfile.Check();
             if (!RuntimeProfile.Ok)
             {
                 DroidLog.Write("profile: " + RuntimeProfile.Message);

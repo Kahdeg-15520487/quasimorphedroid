@@ -12,6 +12,9 @@
     <CopyLocalLockFileAssemblies>true</CopyLocalLockFileAssemblies>
     <DebugType>none</DebugType>
     <ProduceReferenceAssembly>false</ProduceReferenceAssembly>
+    <!-- port/runtime-manifest.json pins QuasimorphDroid.dll by SHA-256: keep the git commit id
+         out of AssemblyInformationalVersion so the packed shim hash is stable across commits. -->
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
 
   <PropertyGroup>

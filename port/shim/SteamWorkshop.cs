@@ -263,7 +263,9 @@ namespace QuasimorphDroid
             catch (CmLogonRefusedException e)
             {
                 ResultOk = false;
-                Result = "Steam refused the login (EResult " + e.EResult + "). Sign in again.";
+                Result = SteamAuth.IsRefusal(e.EResult)
+                    ? "Steam refused the login (EResult " + e.EResult + "). Sign in again."
+                    : "Steam could not check the login right now (EResult " + e.EResult + "). Try again.";
                 SteamAuth.OnTokenRefused(e.EResult);
                 DroidLog.Write("workshop: download failed: " + e);
             }
@@ -404,11 +406,17 @@ namespace QuasimorphDroid
         /// Logs on with a refresh token and asks Steam whether the account owns Quasimorph
         /// (CMsgClientGetAppOwnershipTicket, EMsg 857 -> 858; eresult 1 + ticket = owned).
         /// Returns 0 when the logon worked (ownership is in <paramref name="ownEresult"/>), &gt;0 when
-        /// Steam refused the logon (that EResult) and -1 when Steam could not be reached.
+        /// Steam refused the logon (that EResult), -1 when Steam could not be reached and -2 when the
+        /// data pack/runtime profile is incompatible (never reported as an ownership failure).
         /// </summary>
         public static int LogonAndCheckOwnership(string token, string accountName, ulong steamid, out int ownEresult)
         {
             ownEresult = 0;
+            if (!RuntimeProfile.Ok)
+            {
+                DroidLog.Write("workshop: ownership check skipped: " + RuntimeProfile.Message);
+                return -2;
+            }
             if (string.IsNullOrEmpty(token)) return 5;
             try
             {
@@ -424,14 +432,24 @@ namespace QuasimorphDroid
                         var body = cm.Request(EMsgGetAppOwnershipTicket, EV(1, (ulong)AppId));
                         var f = Fields(body);
                         ownEresult = (int)GetU(f, 1, 2);
-                        int ticketLen = GetB(f, 3)?.Length ?? 0;
+                        int respAppId = (int)GetU(f, 2, 0);
+                        byte[] ticket = GetB(f, 3);
+                        int ticketLen = ticket?.Length ?? 0;
                         DroidLog.Write("workshop: app ownership " + AppId + " -> EResult " + ownEresult + ", ticket " + ticketLen + " bytes");
-                        if (ownEresult == 1 && ticketLen <= 0)
+                        if (respAppId != 0 && respAppId != AppId)
+                        {
+                            DroidLog.Write("workshop: ownership app mismatch (" + respAppId + ")");
+                            ownEresult = 0;
+                        }
+                        if (ownEresult == 1 && ticketLen < 32)
                         {
                             DroidLog.Write("workshop: ownership ticket missing for app " + AppId);
                             ownEresult = 0;
                         }
-                        if (ownEresult == 1) SteamAuth.NoteOwnership();
+                        if (ownEresult == 1 && !SteamAuth.CommitOwnership(ticket, steamid, AppId))
+                        {
+                            ownEresult = 0;
+                        }
                         return 0;
                     }
                 }
@@ -800,7 +818,9 @@ namespace QuasimorphDroid
             catch (CmLogonRefusedException e)
             {
                 SyncResultOk = false;
-                SyncResult = "Steam refused the login (EResult " + e.EResult + ").";
+                SyncResult = SteamAuth.IsRefusal(e.EResult)
+                    ? "Steam refused the login (EResult " + e.EResult + ")."
+                    : "Steam could not check the login right now (EResult " + e.EResult + ").";
                 DroidLog.Write("workshop: subscriptions: " + e);
                 SteamAuth.OnTokenRefused(e.EResult);
             }

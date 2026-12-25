@@ -62,6 +62,7 @@ public class LauncherActivity extends Activity {
     private Button importButton;
     private Button playButton;
     private volatile boolean importing;
+    private volatile boolean verifying;
     private boolean integrityOk = true;
     private File obbDir;
     private File canonicalObb;
@@ -78,7 +79,7 @@ public class LauncherActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (!importing) refreshState();
+        if (!importing && !verifying) refreshState();
     }
 
     private void buildUi() {
@@ -200,7 +201,7 @@ public class LauncherActivity extends Activity {
     }
 
     private void refreshState() {
-        if (importing || !integrityOk) return;
+        if (importing || verifying || !integrityOk) return;
         obbDir = getObbDir();
         canonicalObb = null;
         if (obbDir != null) {
@@ -235,7 +236,7 @@ public class LauncherActivity extends Activity {
     }
 
     private void pickImportFile() {
-        if (importing || !integrityOk) return;
+        if (importing || verifying || !integrityOk) return;
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType("*/*");
@@ -349,9 +350,20 @@ public class LauncherActivity extends Activity {
             if (m.optInt("steam_appid", -1) != BuildIntegrity.STEAM_APPID) {
                 throw new IOException("data pack profile does not identify the supported Steam app");
             }
+            if (!BuildIntegrity.PACKAGE_NAME.equals(m.optString("package", ""))) {
+                throw new IOException("data pack package does not match this app build");
+            }
             String shimSha = m.optString("shim_sha256", "").toLowerCase(Locale.ROOT);
             if (!BuildIntegrity.SHIM_SHA256.equals(shimSha)) {
                 throw new IOException("data pack runtime does not match this app build. Use the data pack made for this release.");
+            }
+            String harmonySha = m.optString("harmony_sha256", "").toLowerCase(Locale.ROOT);
+            if (!BuildIntegrity.HARMONY_SHA256.equals(harmonySha)) {
+                throw new IOException("data pack support library does not match this app build. Use the data pack made for this release.");
+            }
+            String zstdSha = m.optString("zstd_sha256", "").toLowerCase(Locale.ROOT);
+            if (!BuildIntegrity.ZSTD_SHA256.equals(zstdSha)) {
+                throw new IOException("data pack compression library does not match this app build. Use the data pack made for this release.");
             }
             long size = m.getLong("obb_size");
             if (size <= 0) throw new IOException("invalid OBB size in manifest: " + size);
@@ -486,7 +498,7 @@ public class LauncherActivity extends Activity {
                 throw new IOException("OBB SHA-256 mismatch: manifest says " + expected + ", read " + actual
                         + ". The file was changed or damaged; copy Quasimorph-data.zip again.");
             }
-            verifyPackPayload(temp, manifest);
+            verifyPackPayload(temp, apkGuid);
             installAtomically(temp, target);
             SharedPreferences.Editor ed = getSharedPreferences(PREFS, MODE_PRIVATE).edit();
             ed.putString("sha256", actual);
@@ -532,8 +544,12 @@ public class LauncherActivity extends Activity {
         playButton.setEnabled(false);
     }
 
-    private void verifyPackPayload(File obb, JSONObject manifest) throws IOException {
+    private void verifyPackPayload(File obb, String apkGuid) throws IOException {
         try (ZipFile zip = new ZipFile(obb)) {
+            String obbGuid = readZipText(zip, GUID_ASSET, 256).trim();
+            if (!BuildIntegrity.OBB_GUID.equals(obbGuid) || !apkGuid.equals(obbGuid)) {
+                throw new IOException("data pack identifier does not match this app build");
+            }
             String profileText = readZipText(zip, "assets/quasimorph-runtime.json", 64 * 1024);
             JSONObject rm;
             try {
@@ -554,11 +570,13 @@ public class LauncherActivity extends Activity {
                 throw new IOException("data pack managed runtime does not match this release");
             }
             String harmony = sha256Entry(zip, "assets/bin/Data/Managed/0Harmony.dll", 16 * 1024 * 1024);
-            if (!harmony.equalsIgnoreCase(rm.optString("harmony_sha256", ""))) {
+            if (!BuildIntegrity.HARMONY_SHA256.equalsIgnoreCase(harmony)
+                    || !harmony.equalsIgnoreCase(rm.optString("harmony_sha256", ""))) {
                 throw new IOException("data pack support library does not match this release");
             }
             String zstd = sha256Entry(zip, "assets/bin/Data/Managed/ZstdSharp.dll", 16 * 1024 * 1024);
-            if (!zstd.equalsIgnoreCase(rm.optString("zstd_sha256", ""))) {
+            if (!BuildIntegrity.ZSTD_SHA256.equalsIgnoreCase(zstd)
+                    || !zstd.equalsIgnoreCase(rm.optString("zstd_sha256", ""))) {
                 throw new IOException("data pack compression library does not match this release");
             }
             requireEntry(zip, "assets/bin/Data/Managed/Assembly-CSharp.dll");
@@ -650,17 +668,51 @@ public class LauncherActivity extends Activity {
     }
 
     private void play() {
-        if (importing || !integrityOk) return;
-        File gameObb = canonicalObb != null ? canonicalObb : findOrRenameExistingObb();
+        if (importing || verifying || !integrityOk) return;
+        if (!verifyInstallIdentity()) {
+            integrityOk = false;
+            showIntegrityFailure();
+            return;
+        }
+        final File gameObb = canonicalObb != null ? canonicalObb : findOrRenameExistingObb();
         if (gameObb == null || !gameObb.isFile() || gameObb.length() == 0) {
             showFailure("No game data is installed. Import Quasimorph-data.zip first.");
             return;
         }
-        try {
-            startActivity(new Intent(this, UnityPlayerActivity.class));
-        } catch (Throwable t) {
-            showFailure("Could not start the game: " + describeFailure(t));
-        }
+        verifying = true;
+        importButton.setEnabled(false);
+        playButton.setEnabled(false);
+        statusView.setText("Verifying data…");
+        new Thread(new Runnable() {
+            @Override public void run() {
+                try {
+                    String apkGuid = readApkGuid();
+                    verifyPackPayload(gameObb, apkGuid);
+                    ui.post(new Runnable() {
+                        @Override public void run() {
+                            verifying = false;
+                            if (!integrityOk) return;
+                            try {
+                                startActivity(new Intent(LauncherActivity.this, UnityPlayerActivity.class));
+                            } catch (Throwable t) {
+                                refreshState();
+                                showFailure("Could not start the game: " + describeFailure(t));
+                            }
+                        }
+                    });
+                } catch (final Throwable t) {
+                    final String msg = describeFailure(t);
+                    ui.post(new Runnable() {
+                        @Override public void run() {
+                            verifying = false;
+                            refreshState();
+                            statusView.setText("Data verification failed");
+                            detailsView.setText(msg);
+                        }
+                    });
+                }
+            }
+        }, "quasimorph-verify").start();
     }
 
     @Override

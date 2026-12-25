@@ -171,6 +171,7 @@ namespace QuasimorphDroid
         public static void Tick()
         {
             if (Injected) return;
+            if (!RuntimeProfile.Ok || !SteamAuth.ConfirmNativeReady()) return;
             SteamWrapper wrapper;
             try { wrapper = SteamWrapper.Instance; }
             catch { return; }                     // singleton not created yet

@@ -1,6 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
 using Newtonsoft.Json.Linq;
@@ -53,6 +56,9 @@ namespace QuasimorphDroid
         /// <summary>Set only after a positive CMsgClientGetAppOwnershipTicket result with a ticket.</summary>
         internal static volatile bool OwnershipConfirmed;
         public static volatile bool Busy;
+        /// <summary>True while a restored saved login is being checked with Steam (the UI must not
+        /// show the sign-in form yet; the game stays blocked either way).</summary>
+        public static volatile bool Verifying;
         public static volatile LoginStage Stage = LoginStage.Idle;
         public static volatile string Status = "";
         public static volatile string Error = "";
@@ -71,9 +77,21 @@ namespace QuasimorphDroid
         public static bool Blocked => !ReadyForGame;
 
         /// <summary>The session has a live token, a verified login and a confirmed ownership ticket.</summary>
-        public static bool ReadyForGame => LoggedIn && Verified && OwnershipConfirmed && !string.IsNullOrEmpty(_token);
+        public static bool ReadyForGame => LoggedIn && Verified && OwnershipConfirmed && !string.IsNullOrEmpty(_token) && _sessionHash != null;
+
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        static extern uint NativeCommitOwnership(IntPtr ticket, int ticketLen, ulong steamId, uint appId, uint nonce);
+
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        static extern void NativeRevokeOwnership();
+
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        static extern uint NativeGateProbe(uint nonce);
 
         static string _token;                       // the refresh token (never logged)
+        static volatile byte[] _sessionHash;        // SHA-256(ticket || steamId || appId) bound to native bridge
+        static int _probeSeq;
+        static readonly uint _probeSalt = RuntimeProfile.NextRandomNonce();
         static int _op;                             // current operation; bumping it stops the poll loop
         static ulong _sessionSteamId;
         static CodeSubmission _pendingCode;
@@ -88,9 +106,12 @@ namespace QuasimorphDroid
             if (Initialized) return;
             Initialized = true;
             OwnershipConfirmed = false;
+            _sessionHash = null;
+            try { NativeRevokeOwnership(); } catch { }
             Verified = false;
             LoggedIn = false;
             Stage = LoginStage.Idle;
+            Verifying = false;
             try
             {
                 string reason;
@@ -103,12 +124,27 @@ namespace QuasimorphDroid
                     Verified = false;
                     LoggedIn = true;
                     Status = "Signed in as " + AccountName;
+                    if (!RuntimeProfile.Ok)
+                    {
+                        // Incompatible pack: keep the saved login untouched and show the profile
+                        // message instead of running an ownership check that cannot succeed.
+                        Error = RuntimeProfile.Message;
+                        DroidLog.Write("steam: saved login kept; data pack not compatible with this app build");
+                        return;
+                    }
                     DroidLog.Write("steam: restored saved login (" + AccountName + ", " + SteamId + ")");
+                    Verifying = true;
                     StartThread("steam-verify", VerifySavedSession);
                 }
                 else
                 {
                     DroidLog.Write("steam: no saved login" + (string.IsNullOrEmpty(reason) ? "" : " (" + reason + ")"));
+                    if (!RuntimeProfile.Ok)
+                    {
+                        Error = RuntimeProfile.Message;
+                        DroidLog.Write("steam: login blocked; data pack not compatible with this app build");
+                        return;
+                    }
                     StartQr();
                 }
             }
@@ -116,7 +152,8 @@ namespace QuasimorphDroid
             {
                 DroidLog.Write("steam: init failed: " + e.GetType().Name + ": " + e.Message);
                 Error = "Steam login failed to start: " + e.Message;
-                StartQr();
+                Verifying = false;
+                if (RuntimeProfile.Ok) StartQr();
             }
         }
 
@@ -139,6 +176,12 @@ namespace QuasimorphDroid
 
         public static void StartQr()
         {
+            if (!RuntimeProfile.Ok)
+            {
+                Error = RuntimeProfile.Message;
+                DroidLog.Write("steam: login blocked; data pack not compatible with this app build");
+                return;
+            }
             int op = Interlocked.Increment(ref _op);
             Interlocked.Exchange(ref _pendingCode, null);
             Busy = true;
@@ -154,6 +197,12 @@ namespace QuasimorphDroid
 
         public static void StartPassword(string account, string password)
         {
+            if (!RuntimeProfile.Ok)
+            {
+                Error = RuntimeProfile.Message;
+                DroidLog.Write("steam: sign-in blocked; data pack not compatible with this app build");
+                return;
+            }
             if (string.IsNullOrEmpty(account) || string.IsNullOrEmpty(password))
             {
                 Error = "Enter your Steam account name and password.";
@@ -215,6 +264,9 @@ namespace QuasimorphDroid
             SteamId = 0;
             Verified = false;
             OwnershipConfirmed = false;
+            _sessionHash = null;
+            Verifying = false;
+            try { NativeRevokeOwnership(); } catch { }
             LoggedIn = false;
             Busy = false;
             NeedCode = false;
@@ -233,24 +285,46 @@ namespace QuasimorphDroid
         static void VerifySavedSession()
         {
             string token = _token;
-            if (string.IsNullOrEmpty(token)) return;
+            int op = Volatile.Read(ref _op);
             try
             {
+                if (!RuntimeProfile.Ok)
+                {
+                    Error = RuntimeProfile.Message;
+                    DroidLog.Write("steam: saved login kept; data pack not compatible with this app build");
+                    return;
+                }
+                if (string.IsNullOrEmpty(token)) return;
                 int own;
                 int er = SteamWorkshop.LogonAndCheckOwnership(token, AccountName, SteamId, out own);
+                if (!IsCurrent(op)) return;
+                if (er == -2)
+                {
+                    Error = RuntimeProfile.Message;
+                    DroidLog.Write("steam: saved login kept; data pack not compatible with this app build");
+                    return;
+                }
                 if (er < 0)
                 {
-                    DroidLog.Write("steam: saved login could not be verified (offline)");
-                    RevokeSession("Could not verify your Steam login and Quasimorph ownership without a connection to Steam. Connect to the internet and sign in again.");
-                    return;
+                    // Offline / Steam unreachable: keep the saved token so the next launch can retry;
+                    // the game stays blocked because ownership was not confirmed.
+                    DroidLog.Write("steam: saved login could not be verified (Steam unreachable)");
+                    KeepSessionUnverified("Could not verify your Steam login and Quasimorph ownership without a connection to Steam. Check the connection and try again.");
                 }
                 else if (er > 0)
                 {
-                    DroidLog.Write("steam: saved login refused by Steam (EResult " + er + ")");
+                    DroidLog.Write("steam: saved login verification failed (EResult " + er + ")");
                     OnTokenRefused(er);
                 }
-                else if (own != 1)
+                else if (own != 1 || !OwnershipConfirmed || _sessionHash == null)
                 {
+                    if (!SteamWorkshop.IsOwnershipRefusal(own))
+                    {
+                        // Busy/service errors: keep the saved login, do not release the game.
+                        DroidLog.Write("steam: saved login ownership not confirmed (ownership EResult " + own + ")");
+                        KeepSessionUnverified(OwnershipMessage(AccountName, own));
+                        return;
+                    }
                     DroidLog.Write("steam: saved login does not own Quasimorph (ownership EResult " + own + ")");
                     RevokeSession(OwnershipMessage(AccountName, own));
                 }
@@ -258,7 +332,6 @@ namespace QuasimorphDroid
                 {
                     DroidLog.Write("steam: saved login accepted by Steam, game owned");
                     Status = "Signed in as " + AccountName;
-                    OwnershipConfirmed = true;
                     Verified = true;   // LaunchFlow takes it from here: cloud saves, then mods
                 }
             }
@@ -266,11 +339,79 @@ namespace QuasimorphDroid
             {
                 DroidLog.Write("steam: verify: " + e.GetType().Name + ": " + e.Message);
             }
+            finally
+            {
+                if (IsCurrent(op)) Verifying = false;
+            }
         }
 
-        internal static void NoteOwnership()
+        internal static bool CommitOwnership(byte[] ticket, ulong steamId, int appId)
         {
-            OwnershipConfirmed = true;
+            if (ticket == null || ticket.Length < 32 || ticket.Length > 65536) return false;
+            if (appId != RuntimeProfile.SteamAppId) return false;
+            if (!RuntimeProfile.Ok) return false;
+            byte[] shimDigest = RuntimeProfile.ShimDigest;
+            if (shimDigest == null || shimDigest.Length != 32) return false;
+
+            byte[] payload = new byte[ticket.Length + 12];
+            Buffer.BlockCopy(ticket, 0, payload, 0, ticket.Length);
+            RuntimeProfile.WriteLe64(payload, ticket.Length, steamId);
+            RuntimeProfile.WriteLe32(payload, ticket.Length + 8, (uint)appId);
+            byte[] sessionHash;
+            using (var sha = SHA256.Create()) sessionHash = sha.ComputeHash(payload);
+
+            uint nonce = RuntimeProfile.NextRandomNonce();
+            uint expected = RuntimeProfile.MixSessionResponse(nonce, sessionHash, shimDigest);
+            GCHandle ht = default(GCHandle);
+            try
+            {
+                ht = GCHandle.Alloc(ticket, GCHandleType.Pinned);
+                uint got = NativeCommitOwnership(ht.AddrOfPinnedObject(), ticket.Length, steamId, (uint)appId, nonce);
+                if (got == 0u || got != expected)
+                {
+                    DroidLog.Write("steam: native ownership verification rejected");
+                    _sessionHash = null;
+                    OwnershipConfirmed = false;
+                    try { NativeRevokeOwnership(); } catch { }
+                    return false;
+                }
+                _sessionHash = sessionHash;
+                OwnershipConfirmed = true;
+                return true;
+            }
+            catch (Exception e)
+            {
+                DroidLog.Write("steam: native ownership check failed: " + e.GetType().Name);
+                _sessionHash = null;
+                OwnershipConfirmed = false;
+                return false;
+            }
+            finally
+            {
+                if (ht.IsAllocated) ht.Free();
+            }
+        }
+
+        /// <summary>Live challenge-response probe against the signed native APK bridge.</summary>
+        public static bool ConfirmNativeReady()
+        {
+            if (!ReadyForGame || !RuntimeProfile.Ok) return false;
+            byte[] sh = _sessionHash;
+            byte[] sd = RuntimeProfile.ShimDigest;
+            if (sh == null || sh.Length != 32 || sd == null || sd.Length != 32) return false;
+            try
+            {
+                uint seq = unchecked((uint)Interlocked.Increment(ref _probeSeq));
+                uint nonce = unchecked(seq * 0x9e3779b9u ^ _probeSalt);
+                if (nonce == 0u) nonce = 0x7f4a7c15u;
+                uint expected = RuntimeProfile.MixSessionResponse(nonce, sh, sd);
+                uint got = NativeGateProbe(nonce);
+                return got != 0u && got == expected;
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         /// <summary>Message for a failed ownership check (CMsgClientGetAppOwnershipTicket eresult).</summary>
@@ -294,6 +435,9 @@ namespace QuasimorphDroid
             SteamId = 0;
             Verified = false;
             OwnershipConfirmed = false;
+            _sessionHash = null;
+            Verifying = false;
+            try { NativeRevokeOwnership(); } catch { }
             LoggedIn = false;
             Busy = false;
             DroidLog.Write("steam: session rejected - showing login: " + message);
@@ -313,9 +457,31 @@ namespace QuasimorphDroid
             }
         }
 
-        /// <summary>Called when Steam refuses the stored refresh token: forget it and show the login screen.</summary>
+        /// <summary>Keeps the saved token for a later attempt but leaves the session unverified, so the
+        /// ownership gate continues to block the game (offline or temporary Steam error).</summary>
+        static void KeepSessionUnverified(string message)
+        {
+            Verified = false;
+            OwnershipConfirmed = false;
+            _sessionHash = null;
+            try { NativeRevokeOwnership(); } catch { }
+            LoggedIn = !string.IsNullOrEmpty(_token);
+            Error = message;
+            if (LoggedIn) Status = "Signed in as " + AccountName;
+            DroidLog.Write("steam: saved login kept, not verified: " + message);
+        }
+
+        /// <summary>Called when Steam refuses the stored refresh token: forget it and show the login screen.
+        /// Transient/busy EResults only drop the verified state and keep the saved token.</summary>
         public static void OnTokenRefused(int er)
         {
+            if (!IsRefusal(er))
+            {
+                DroidLog.Write("steam: logon temporarily refused (EResult " + er + ")");
+                if (!Verified)
+                    KeepSessionUnverified("Steam could not check your saved login right now (EResult " + er + "). Check the connection and try again.");
+                return;
+            }
             RevokeSession("Steam refused the saved login (EResult " + er + "). Sign in again.");
         }
 
@@ -631,15 +797,17 @@ namespace QuasimorphDroid
                 if (!SteamTokenStore.ValidateToken(token, out sid, out err))
                     throw new Exception("Steam returned an unusable token (" + err + ")");
                 if (string.IsNullOrEmpty(accountName)) accountName = "Steam account";
+                if (!RuntimeProfile.Ok) throw new Exception(RuntimeProfile.Message);
                 // Ownership gate: only an account that owns Quasimorph (app 2059170) may play.
                 // CMsgClientGetAppOwnershipTicket on the CM session the token just logged on.
                 int own;
                 int lr = SteamWorkshop.LogonAndCheckOwnership(token, accountName, sid, out own);
+                if (lr == -2) throw new Exception(RuntimeProfile.Message);
                 if (lr < 0)
                     throw new Exception("Could not verify the login with Steam (unreachable). Try again.");
                 if (lr > 0)
                     throw new Exception("Steam refused the login (EResult " + lr + "). Try again.");
-                if (own != 1)
+                if (own != 1 || !OwnershipConfirmed || _sessionHash == null)
                 {
                     DroidLog.Write("steam: account does not own Quasimorph (ownership EResult " + own + ")");
                     throw new Exception(OwnershipMessage(accountName, own));
@@ -655,7 +823,6 @@ namespace QuasimorphDroid
                 Qr = null;
                 QrUrl = "";
                 Error = "";
-                OwnershipConfirmed = true;
                 Verified = true;
                 LoggedIn = true;       // LaunchFlow continues with the cloud + mods screens
                 Stage = LoginStage.Idle;

@@ -38,7 +38,7 @@ MONO_LINE=${MONO_LINE:-6000.6}
 MONO_OUT=$ROOT/build/mono64/out/unity-${MONO_LINE}-mbe
 LIBUNITY=$ROOT/build/player64/Variations/il2cpp/Release/Libs/arm64-v8a/libunity.so
 LIBMAIN=$ROOT/build/player64/Variations/il2cpp/Release/Libs/arm64-v8a/libmain.so
-BRIDGE=$ROOT/build/mono64/bridge/libil2cpp.so
+BRIDGE_SRC=$ROOT/tools/portmaster-unity/runtime/mono64
 EXHELPER=$ROOT/build/harmony/libmm_exhelper.so
 
 die() { echo "build_thin: $*" >&2; exit 1; }
@@ -70,11 +70,8 @@ if [ ! -x "$MONO_OUT/libmonobdwgc-2.0.so" ] || [ ! -f "$MONO_OUT/libmonosgen-2.0
   "$ROOT/port/mono64-android.sh" || die "Mono Android build failed"
 fi
 [ -f "$MONO_OUT/libmonobdwgc-2.0.so" ] && [ -f "$MONO_OUT/libmonosgen-2.0.so" ] || die "Mono runtime libs missing in $MONO_OUT"
-if [ ! -f "$BRIDGE" ]; then
-  echo "== building the libil2cpp bridge (port/mono64-bridge-android.sh)"
-  "$ROOT/port/mono64-bridge-android.sh" || die "il2cpp bridge build failed"
-fi
-[ -f "$BRIDGE" ] || die "bridge libil2cpp.so missing (run port/mono64-bridge-android.sh)"
+[ -f "$BRIDGE_SRC/il2cpp_mono.c" ] && [ -f "$BRIDGE_SRC/il2cpp_mono.h" ] || die "bridge source missing in $BRIDGE_SRC"
+[ -f "$ROOT/port/native/bridge_verify.c" ] && [ -f "$ROOT/port/native/bridge_verify.h" ] || die "bridge verifier source missing in port/native"
 if [ ! -f "$EXHELPER" ]; then
   echo "== building Harmony/MonoMod Android support (port/0harmony.sh)"
   "$ROOT/port/0harmony.sh" || die "0Harmony build failed"
@@ -101,20 +98,21 @@ PYGEN
 
 # ---------------------------------------------------------------- staging
 rm -rf "$STAGE"
-mkdir -p "$STAGE/lib/$ABI" "$STAGE/res" "$STAGE/assets/bin/Data" \
+mkdir -p "$STAGE/lib/$ABI" "$STAGE/res" "$STAGE/assets/bin/Data" "$STAGE/bridge" \
          "$STAGE/src/com/unity3d/player" "$STAGE/src/com/quasimorph/droid" \
          "$STAGE/gen" "$STAGE/obj" "$STAGE/dex" "$DIST" "$ROOT/keys"
 
 cp "$LIBUNITY" "$STAGE/lib/$ABI/libunity.so"
 "$PY" "$ROOT/port/arm64_hintfix.py" "$STAGE/lib/$ABI/libunity.so"
 cp "$LIBMAIN" "$STAGE/lib/$ABI/libmain.so"
-cp "$BRIDGE" "$STAGE/lib/$ABI/libil2cpp.so"
 cp "$MONO_OUT/libmonobdwgc-2.0.so" "$STAGE/lib/$ABI/"
 cp "$MONO_OUT/libMonoPosixHelper.so" "$STAGE/lib/$ABI/"
 cp "$MONO_OUT/libmono-native.so" "$STAGE/lib/$ABI/"
 cp "$MONO_OUT/libmonosgen-2.0.so" "$STAGE/lib/$ABI/"
 cp "$EXHELPER" "$STAGE/lib/$ABI/libmm_exhelper.so"
 
+cp "$BRIDGE_SRC/il2cpp_mono.c" "$BRIDGE_SRC/il2cpp_mono.h" \
+   "$ROOT/port/native/bridge_verify.c" "$ROOT/port/native/bridge_verify.h" "$STAGE/bridge/"
 cp "$ROOT/port/native/steam_api64_stub.c" "$ROOT/port/native/sdkencryptedappticket64_stub.c" "$STAGE/"
 
 rsync -a "$ROOT/port/vendor/unity/res/" "$STAGE/res/"
@@ -176,6 +174,9 @@ CERT_SHA256=$(docker run --rm --user "$(id -u):$(id -g)" -v "$KEYDIR:/keys:ro" \
 "$PY" "$ROOT/port/build_integrity.py" "$RUNTIME_MANIFEST" \
   "$STAGE/src/com/quasimorph/droid/BuildIntegrity.java" "$CERT_SHA256" \
   || die "could not generate BuildIntegrity.java"
+"$PY" "$ROOT/port/build_integrity.py" --bridge-header "$RUNTIME_MANIFEST" \
+  "$STAGE/bridge/bridge_anchors.h" \
+  || die "could not generate bridge_anchors.h"
 
 # ---------------------------------------------------------------- build APK
 echo "== building thin APK in $IMAGE"
@@ -193,7 +194,12 @@ PLATFORM=$SDK/platforms/android-36
 NDK=$AP/NDK/toolchains/llvm/prebuilt/linux-x86_64/bin
 
 mkdir -p dex obj gen
-echo "-- native stubs"
+echo "-- native bridge + stubs"
+$NDK/aarch64-linux-android25-clang -O2 -w -fPIC -fvisibility=hidden -shared \
+  -DUA_UNITY_VERSION_DEFAULT=\"6000.6.0f1\" -DQSM_BRIDGE_VERIFY \
+  -Ibridge -Wl,-soname,libil2cpp.so \
+  -o lib/arm64-v8a/libil2cpp.so bridge/il2cpp_mono.c bridge/bridge_verify.c -llog
+$NDK/llvm-strip lib/arm64-v8a/libil2cpp.so
 $NDK/aarch64-linux-android25-clang -shared -fPIC -O2 -o lib/arm64-v8a/libsteam_api64.so steam_api64_stub.c
 $NDK/aarch64-linux-android25-clang -shared -fPIC -O2 -o lib/arm64-v8a/libsdkencryptedappticket64.so sdkencryptedappticket64_stub.c
 

@@ -1,6 +1,8 @@
 using System;
 using System.IO;
 using System.IO.Compression;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading;
@@ -11,8 +13,8 @@ namespace QuasimorphDroid
 {
     /// <summary>
     /// Checks that the app build and the packaged data profile describe the same release.
-    /// The profile file inside the OBB lists the expected managed payload hashes; this keeps an
-    /// app update and an older extracted data tree from being mixed silently.
+    /// Verifies the mounted OBB payload hashes both against the embedded profile and against
+    /// the native APK bridge anchors so a mismatched or substituted data pack cannot run.
     /// </summary>
     public static class RuntimeProfile
     {
@@ -22,6 +24,7 @@ namespace QuasimorphDroid
         public const int Format = 1;
         public const string Kind = "quasimorph-data";
 
+        const string GuidEntry = "unity_obb_guid";
         const string ProfileEntry = "assets/quasimorph-runtime.json";
         const string ManagedRoot = "assets/bin/Data/Managed/";
         const int MaxProfileBytes = 64 * 1024;
@@ -29,6 +32,10 @@ namespace QuasimorphDroid
         static int _checked;
         static volatile bool _ok;
         static volatile string _message = "";
+        static volatile byte[] _shimDigest;
+
+        [MethodImpl(MethodImplOptions.InternalCall)]
+        static extern uint NativeVerifyAnchor(IntPtr shim32, IntPtr harmony32, IntPtr zstd32, uint nonce);
 
         public static bool Ok
         {
@@ -38,6 +45,11 @@ namespace QuasimorphDroid
         public static string Message
         {
             get { EnsureChecked(); return _message ?? ""; }
+        }
+
+        internal static byte[] ShimDigest
+        {
+            get { EnsureChecked(); return _shimDigest; }
         }
 
         static void EnsureChecked()
@@ -59,6 +71,7 @@ namespace QuasimorphDroid
             catch (Exception e)
             {
                 _ok = false;
+                _shimDigest = null;
                 _message = "This Quasimorph data pack is not compatible with this app build. "
                          + "Create a new pack with the matching Docker image and import it again.";
                 DroidLog.Write("profile: " + e.GetType().Name + ": " + e.Message);
@@ -92,6 +105,10 @@ namespace QuasimorphDroid
             using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
             using (var zip = new ZipArchive(fs, ZipArchiveMode.Read, false))
             {
+                string obbGuid = ReadEntry(zip, GuidEntry, 256).Trim();
+                if (!string.Equals(obbGuid, ObbGuid, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("archive guid mismatch");
+
                 string profileText = ReadEntry(zip, ProfileEntry, MaxProfileBytes);
                 JObject p = JObject.Parse(profileText);
                 if ((int)p["format"] != Format || (string)p["kind"] != Kind)
@@ -106,9 +123,12 @@ namespace QuasimorphDroid
                 string wantShim = Sha(p["shim_sha256"]);
                 string wantHarmony = Sha(p["harmony_sha256"]);
                 string wantZstd = Sha(p["zstd_sha256"]);
-                string gotShim = HashEntry(zip, ManagedRoot + "QuasimorphDroid.dll");
-                string gotHarmony = HashEntry(zip, ManagedRoot + "0Harmony.dll");
-                string gotZstd = HashEntry(zip, ManagedRoot + "ZstdSharp.dll");
+                byte[] gotShimBytes = HashEntryBytes(zip, ManagedRoot + "QuasimorphDroid.dll");
+                byte[] gotHarmonyBytes = HashEntryBytes(zip, ManagedRoot + "0Harmony.dll");
+                byte[] gotZstdBytes = HashEntryBytes(zip, ManagedRoot + "ZstdSharp.dll");
+                string gotShim = Hex(gotShimBytes);
+                string gotHarmony = Hex(gotHarmonyBytes);
+                string gotZstd = Hex(gotZstdBytes);
                 if (!string.Equals(gotShim, wantShim, StringComparison.OrdinalIgnoreCase))
                     throw new InvalidDataException("managed runtime hash mismatch");
                 if (!string.Equals(gotHarmony, wantHarmony, StringComparison.OrdinalIgnoreCase))
@@ -119,7 +139,104 @@ namespace QuasimorphDroid
                 RequireEntry(zip, ManagedRoot + "Assembly-CSharp.dll");
                 RequireEntry(zip, "assets/GameData.zip");
                 RequireEntry(zip, "assets/aa/catalog.bin");
+
+                VerifyWithNativeBridge(gotShimBytes, gotHarmonyBytes, gotZstdBytes);
+                _shimDigest = (byte[])gotShimBytes.Clone();
             }
+        }
+
+        static void VerifyWithNativeBridge(byte[] shim32, byte[] harmony32, byte[] zstd32)
+        {
+            uint nonce = NextRandomNonce();
+            uint expected = MixAnchorResponse(nonce, shim32, harmony32, zstd32);
+            GCHandle hs = default(GCHandle), hh = default(GCHandle), hz = default(GCHandle);
+            try
+            {
+                hs = GCHandle.Alloc(shim32, GCHandleType.Pinned);
+                hh = GCHandle.Alloc(harmony32, GCHandleType.Pinned);
+                hz = GCHandle.Alloc(zstd32, GCHandleType.Pinned);
+                uint got = NativeVerifyAnchor(
+                    hs.AddrOfPinnedObject(),
+                    hh.AddrOfPinnedObject(),
+                    hz.AddrOfPinnedObject(),
+                    nonce);
+                if (got == 0u || got != expected)
+                    throw new InvalidDataException("native build anchor mismatch");
+            }
+            catch (InvalidDataException)
+            {
+                throw;
+            }
+            catch (Exception e)
+            {
+                throw new InvalidDataException("native build anchor unavailable: " + e.GetType().Name, e);
+            }
+            finally
+            {
+                if (hs.IsAllocated) hs.Free();
+                if (hh.IsAllocated) hh.Free();
+                if (hz.IsAllocated) hz.Free();
+            }
+        }
+
+        internal static uint NextRandomNonce()
+        {
+            byte[] b = new byte[4];
+            using (var rng = RandomNumberGenerator.Create()) rng.GetBytes(b);
+            uint n = ReadLe32(b, 0);
+            return n == 0u ? 0x51a7c39du : n;
+        }
+
+        internal static uint MixAnchorResponse(uint nonce, byte[] shim32, byte[] harmony32, byte[] zstd32)
+        {
+            byte[] input = new byte[104];
+            WriteLe32(input, 0, nonce);
+            WriteLe32(input, 4, (uint)SteamAppId);
+            Buffer.BlockCopy(shim32, 0, input, 8, 32);
+            Buffer.BlockCopy(harmony32, 0, input, 40, 32);
+            Buffer.BlockCopy(zstd32, 0, input, 72, 32);
+            using (var sha = SHA256.Create())
+            {
+                byte[] d = sha.ComputeHash(input);
+                uint r = ReadLe32(d, 0) ^ ReadLe32(d, 16);
+                return r == 0u ? 1u : r;
+            }
+        }
+
+        internal static uint MixSessionResponse(uint nonce, byte[] session32, byte[] shim32)
+        {
+            byte[] input = new byte[72];
+            WriteLe32(input, 0, nonce);
+            WriteLe32(input, 4, (uint)SteamAppId);
+            Buffer.BlockCopy(session32, 0, input, 8, 32);
+            Buffer.BlockCopy(shim32, 0, input, 40, 32);
+            using (var sha = SHA256.Create())
+            {
+                byte[] d = sha.ComputeHash(input);
+                uint r = ReadLe32(d, 0) ^ ReadLe32(d, 20);
+                return r == 0u ? 1u : r;
+            }
+        }
+
+        internal static void WriteLe32(byte[] dst, int offset, uint v)
+        {
+            dst[offset] = (byte)(v & 0xffu);
+            dst[offset + 1] = (byte)((v >> 8) & 0xffu);
+            dst[offset + 2] = (byte)((v >> 16) & 0xffu);
+            dst[offset + 3] = (byte)((v >> 24) & 0xffu);
+        }
+
+        internal static void WriteLe64(byte[] dst, int offset, ulong v)
+        {
+            for (int i = 0; i < 8; i++) dst[offset + i] = (byte)((v >> (i * 8)) & 0xffUL);
+        }
+
+        internal static uint ReadLe32(byte[] src, int offset)
+        {
+            return (uint)src[offset]
+                 | ((uint)src[offset + 1] << 8)
+                 | ((uint)src[offset + 2] << 16)
+                 | ((uint)src[offset + 3] << 24);
         }
 
         static string Sha(JToken token)
@@ -165,7 +282,7 @@ namespace QuasimorphDroid
             }
         }
 
-        static string HashEntry(ZipArchive zip, string name)
+        static byte[] HashEntryBytes(ZipArchive zip, string name)
         {
             ZipArchiveEntry e = Find(zip, name);
             using (Stream s = e.Open())
@@ -175,7 +292,7 @@ namespace QuasimorphDroid
                 int n;
                 while ((n = s.Read(buf, 0, buf.Length)) > 0) sha.TransformBlock(buf, 0, n, null, 0);
                 sha.TransformFinalBlock(new byte[0], 0, 0);
-                return Hex(sha.Hash);
+                return sha.Hash;
             }
         }
 

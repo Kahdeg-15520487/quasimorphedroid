@@ -50,6 +50,9 @@
 #endif
 
 #include "il2cpp_mono.h"
+#ifdef QSM_BRIDGE_VERIFY
+#include "bridge_verify.h"
+#endif
 
 // The player's Unity line, baked in when the build knows it (an APK's libunity never calls
 // ua_mono_setup; UA_UNITY_VERSION or the host still override it). Empty: unknown, as before.
@@ -819,6 +822,12 @@ static void load_all_assemblies(void)
 static void init_mono(const char *domain_name)
 {
     find_managed();
+#ifdef QSM_BRIDGE_VERIFY
+    if (!qsm_bridge_verify_managed(g_managed)) {
+        logf_("runtime payload verification failed");
+        _exit(1);
+    }
+#endif
     char etc[PATH_MAX];
     snprintf(etc, sizeof etc, "%s", g_config_dir[0] ? g_config_dir : g_managed);
     // Mono's config dir is the folder holding mono/config (dllmaps): IL2CPP builds name
@@ -884,6 +893,9 @@ static void init_mono(const char *domain_name)
         m_mono_domain_set_config(g_domain, g_managed, cf);
     }
     for (int i = 0; i < g_nicalls; i++) m_mono_add_internal_call(g_icalls[i].name, g_icalls[i].fn);
+#ifdef QSM_BRIDGE_VERIFY
+    qsm_bridge_register_icalls(m_mono_add_internal_call);
+#endif
     if (g_argc && m_mono_runtime_set_main_args) m_mono_runtime_set_main_args(g_argc, g_argv);
     g_incremental = m_mono_gc_is_incremental && m_mono_gc_is_incremental();
     load_all_assemblies();
