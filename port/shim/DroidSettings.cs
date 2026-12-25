@@ -28,6 +28,7 @@ namespace QuasimorphDroid
 
         static readonly string[] PresetLabels =
         {
+            "Auto (detect)",
             "1 - Small (Moto G34 1600x720)",
             "2 - Medium (Poco X3 Pro 2400x1080)",
             "3 - Big (Galaxy S24 Ultra 3120x1440)",
@@ -37,7 +38,7 @@ namespace QuasimorphDroid
         };
 
         static bool _mcmTried;
-        static bool _manualPreset;
+        static int _savedPreset = 0; // 0 = auto-detect, 1..5 = manual profile, 6 = custom
         static float _nextDetect;
         static float _warnAt;
 
@@ -98,8 +99,9 @@ namespace QuasimorphDroid
             _customArsenal = ReadTooltip(ArsenalKey);
             _customRaid = ReadTooltip(RaidKey);
             DetectedPreset = DetectPreset();
-            _manualPreset = false;
-            CurrentPreset = Mode == ModeAdvanced ? CustomPreset : DetectedPreset;
+            _savedPreset = Clamp(PlayerPrefs.GetInt(PresetKey, 0), 0, CustomPreset);
+            if (Mode == ModeAdvanced) { _savedPreset = CustomPreset; CurrentPreset = CustomPreset; }
+            else CurrentPreset = _savedPreset == 0 ? DetectedPreset : _savedPreset;
             Apply();
         }
 
@@ -131,6 +133,8 @@ namespace QuasimorphDroid
         {
             if (Mode == ModeAdvanced) PlayerPrefs.SetString(ModeKey, ModeAdvanced);
             else PlayerPrefs.DeleteKey(ModeKey);
+            if (_savedPreset == 0) PlayerPrefs.DeleteKey(PresetKey);
+            else PlayerPrefs.SetInt(PresetKey, _savedPreset);
             WriteInt(UiKey, _customUi, ScaleDefault);
             WriteInt(TextKey, _customText, ScaleDefault);
             WriteInt(GamepadKey, _customGamepad, ScaleDefault);
@@ -169,12 +173,15 @@ namespace QuasimorphDroid
             _customGamepad = Clamp(gamepad, ScaleMin, ScaleMax);
             _customArsenal = Clamp(arsenal, TooltipMin, TooltipMax);
             _customRaid = Clamp(raid, TooltipMin, TooltipMax);
-            _manualPreset = true;
-            if (Mode == ModeAdvanced) CurrentPreset = CustomPreset;
+            if (Mode == ModeAdvanced)
+            {
+                _savedPreset = CustomPreset;
+                CurrentPreset = CustomPreset;
+            }
             else
             {
-                if (preset < 1 || preset > 5) preset = DetectedPreset;
-                CurrentPreset = preset;
+                _savedPreset = Clamp(preset, 0, CustomPreset);
+                CurrentPreset = _savedPreset == 0 ? DetectedPreset : _savedPreset;
             }
             SavePrefs();
             Apply();
@@ -208,7 +215,7 @@ namespace QuasimorphDroid
             if (Time.unscaledTime >= _nextDetect)
             {
                 _nextDetect = Time.unscaledTime + 1f;
-                if (Mode == ModeSimple && !_manualPreset)
+                if (Mode == ModeSimple && _savedPreset == 0)
                 {
                     int d = DetectPreset();
                     if (d != DetectedPreset)
@@ -253,14 +260,15 @@ namespace QuasimorphDroid
             var presets = new List<object>();
             foreach (string s in PresetLabels) presets.Add(s);
 
-            string presetValue = CurrentPreset >= 1 && CurrentPreset <= 5 ? PresetLabels[CurrentPreset - 1] : PresetLabels[5];
-            string presetDefault = PresetLabels[Mathf.Clamp(DetectedPreset, 1, 5) - 1];
+            string presetValue = PresetLabels[Mode == ModeAdvanced || CurrentPreset == CustomPreset
+                ? CustomPreset : Mathf.Clamp(_savedPreset, 0, CustomPreset)];
+            string presetDefault = PresetLabels[0];
 
             AddDropdown(ModeKey, Mode, "SCREEN PROFILE", ModeSimple,
                 "Simple selects one of the five screen presets; the matching screen is auto-detected at every launch. Advanced enables Custom preset 6 below.",
                 "Scaling mode", modes);
             AddDropdown(PresetKey, presetValue, "SCREEN PROFILE", presetDefault,
-                "Five screen presets. The auto-detected preset is selected on each launch; choosing one here applies it for this session only. Custom 6 is used in Advanced mode.",
+                "Five screen presets. Auto (detect) follows the connected screen on each launch; a manual preset is saved in MCM and restored on the next launch. Custom 6 is used in Advanced mode.",
                 "Screen preset", presets);
 
             AddRange(UiKey, _customUi, "CUSTOM PRESET 6", ScaleDefault,
@@ -300,9 +308,9 @@ namespace QuasimorphDroid
             if (!string.IsNullOrEmpty(value))
             {
                 for (int i = 0; i < PresetLabels.Length; i++)
-                    if (string.Equals(value, PresetLabels[i], StringComparison.Ordinal)) return i + 1;
+                    if (string.Equals(value, PresetLabels[i], StringComparison.Ordinal)) return i;
                 int n;
-                if (int.TryParse(value, out n) && n >= 1 && n <= PresetLabels.Length) return n;
+                if (int.TryParse(value, out n) && n >= 0 && n <= CustomPreset) return n;
             }
             return fallback;
         }
@@ -313,7 +321,7 @@ namespace QuasimorphDroid
             try
             {
                 string mode = GetString(values, ModeKey, Mode);
-                int preset = GetPresetIndex(GetString(values, PresetKey, PresetLabels[Mathf.Clamp(CurrentPreset, 1, PresetLabels.Length) - 1]), CurrentPreset);
+                int preset = GetPresetIndex(GetString(values, PresetKey, PresetLabels[Mathf.Clamp(_savedPreset, 0, CustomPreset)]), _savedPreset);
                 SaveFromMcm(mode,
                     preset,
                     GetInt(values, UiKey, _customUi),
