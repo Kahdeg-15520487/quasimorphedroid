@@ -6,6 +6,7 @@
     <LangVersion>9.0</LangVersion>
     <ImplicitUsings>disable</ImplicitUsings>
     <Nullable>disable</Nullable>
+    <DefineConstants>$(DefineConstants);STEAM_LOGIN</DefineConstants>
     <NoWarn>CS1701;CS1702;CS8981</NoWarn>
     <EnableDefaultCompileItems>true</EnableDefaultCompileItems>
     <!-- ZstdSharp.dll must land next to QuasimorphDroid.dll so it can be staged into Managed. -->

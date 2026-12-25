@@ -15,18 +15,20 @@ namespace QuasimorphDroid
     /// (<c>MGSC.InputController</c> in Controller mode), so no key or mouse state is synthesised
     /// anywhere - the overlay only writes axis and button values.
     ///
-    /// Touches that land on no control are left alone: uGUI consumes them natively, which is what
-    /// keeps menus, dialogs and the inventory touch-native.
+    /// Touches that land on no control are not claimed. uGUI consumes them natively in
+    /// KeyboardAndMouse mode only: in Controller mode the game covers its own buttons, and
+    /// <see cref="OverlayOwnsMouse"/> keeps a finger from acting as a mouse click.
     ///
     /// Buttons are anchored to Screen.safeArea and scale with the screen height, so the layout holds
     /// up on a 16:9 phone and on a 21:9 one alike.
     /// </summary>
     /// <remarks>
-    /// Runs before everything else (-10000) so the finger state is published before Rewired polls
-    /// the source and before any game Update reads it: a press lands in the same frame.
+    /// Runs before everything else (-10000) so the finger state is written before the game Update
+    /// reads it. Rewired has already polled its input for that frame, so a new pad state reaches
+    /// the game on its next poll, one frame later.
     /// </remarks>
     [DefaultExecutionOrder(-10000)]
-    public sealed class DroidOverlay : MonoBehaviour
+    public sealed partial class DroidOverlay : MonoBehaviour
     {
         enum Anchor { Left, Right, Center }
 
@@ -53,6 +55,7 @@ namespace QuasimorphDroid
             public float CenterX, CenterY;    // design units, measured from the anchor edge / bottom
             public float Radius;
             public int Finger = -1;
+            public Vector2 Origin;            // OnGUI space, fixed while a finger owns the stick
             public Vector2 Knob;              // unity space, for drawing
         }
 
@@ -62,6 +65,12 @@ namespace QuasimorphDroid
         readonly List<Stick> _sticks = new List<Stick>();
         // fingers that own a control during their life: they must never also reach a second control
         readonly HashSet<int> _claimed = new HashSet<int>();
+        // fingers already down when the title screen closes: ignored until they lift
+        readonly HashSet<int> _ignoredFingers = new HashSet<int>();
+        // outside-pad touches temporarily put the game in KeyboardAndMouse mode so uGUI and drag get them
+        readonly HashSet<int> _passThroughFingers = new HashSet<int>();
+        bool _passThroughMode;
+        MGSC.InputController.InputMode _passThroughRestoreMode;
 
         Texture2D _white, _circle, _ring, _pill;
         GUIStyle _style, _small, _fpsStyle, _fpsShadow;
@@ -76,12 +85,16 @@ namespace QuasimorphDroid
 
         bool _modStateLogged;
         float _modLogTried;
-        bool _unclippedMods;
-        int _unclipAttempt;
+        RectTransform _modButton;
+        Vector2 _modButtonPinnedPos;
+        bool _modButtonPinned;
+        int _modButtonAttempts;
+        int _modButtonState = -1;       // -1 unknown, 0 clear, 1 clipped
         float _unclipTried;
         bool _modsOpen;
         string _modsQuery = "";
         TouchScreenKeyboard _modsKbd;
+#if STEAM_LOGIN
         // Steam login gate (mono arm64m steam build)
         bool _loginModePassword;
         string _loginAccount = "";
@@ -108,6 +121,7 @@ namespace QuasimorphDroid
         GUIStyle _lfTitle, _lfSub, _lfBody, _lfSmallLeft, _lfSmallCenter, _lfErr, _lfPct, _lfBtn, _lfVer;
         GUIStyle _lfBrand, _lfBrandShadow, _lfSplashSub;
         Texture2D _lfBackdrop;
+#endif
         float _fps;
         int _frames;
         float _fpsTimer;
@@ -129,6 +143,7 @@ namespace QuasimorphDroid
 
         void OnDestroy()
         {
+            ReleaseTooltip();
             DroidLog.Write("overlay destroyed");
         }
 
@@ -142,17 +157,20 @@ namespace QuasimorphDroid
             if (_safe.width <= 0f || _safe.height <= 0f)
                 _safe = new Rect(0f, 0f, _builtW, _builtH);
 
-            _scale = Mathf.Clamp(_builtH / DesignH, 0.45f, 2.5f);
+            _scale = Mathf.Clamp(_builtH / DesignH, 0.45f, 2.5f) * DroidSettings.GamepadScale;
             _fpsStyle = null; _fpsShadow = null;
             _style = null; _small = null;      // fonts follow the scale
+            _tooltipRowStyle = null;
 #if THOR_DUAL
             _thorToggleStyle = null;
 #endif
+#if STEAM_LOGIN
             _lgBlue = null; _lgGrey = null; _lgWhite = null; _lgPh = null; _lgSmall = null; _lgSmallLeft = null;
             _lgErr = null; _lgBrand = null; _lgBrandR = null; _lgBtnText = null; _lgLink = null; _lgCheck = null; _lgVersion = null;
             _ccTitle = null; _ccBody = null; _ccCardTitle = null; _ccCardSub = null; _ccNote = null; _ccCancel = null; _ccBang = null;
             _lfTitle = null; _lfSub = null; _lfBody = null; _lfSmallLeft = null; _lfSmallCenter = null; _lfErr = null; _lfPct = null;
             _lfBtn = null; _lfVer = null; _lfBrand = null; _lfBrandShadow = null; _lfSplashSub = null;
+#endif
 
             BuildGamepad();
             _layoutReady = true;
@@ -207,11 +225,12 @@ namespace QuasimorphDroid
             // The game's HotkeyIcon sprites name the four face actions: ActionTopRow1 = X (top),
             // ActionTopRow2 = Y (left), ActionBottomRow1 = A (bottom), ActionBottomRow2 = B (right).
             // Keep the overlay's labels on the same sides as those glyphs (a prompt saying X means
-            // ActionTopRow1, which sits on the top face button here).
+            // ActionTopRow1, which sits on the top face button here). Anchor.Right mirrors x, so the
+            // visually left button (Y) takes the larger design x and B the smaller one.
             AddButton("A", ControllerAction.ActionBottomRow1, Anchor.Right, fx - fw * 0.5f, fy - fo - fh * 0.5f, fw, fh, Shape.Round, ColA);
-            AddButton("B", ControllerAction.ActionBottomRow2, Anchor.Right, fx + fo - fw * 0.5f, fy - fh * 0.5f, fw, fh, Shape.Round, ColB);
+            AddButton("B", ControllerAction.ActionBottomRow2, Anchor.Right, fx - fo - fw * 0.5f, fy - fh * 0.5f, fw, fh, Shape.Round, ColB);
             AddButton("X", ControllerAction.ActionTopRow1, Anchor.Right, fx - fw * 0.5f, fy + fo - fh * 0.5f, fw, fh, Shape.Round, ColX);
-            AddButton("Y", ControllerAction.ActionTopRow2, Anchor.Right, fx - fo - fw * 0.5f, fy - fh * 0.5f, fw, fh, Shape.Round, ColY);
+            AddButton("Y", ControllerAction.ActionTopRow2, Anchor.Right, fx + fo - fw * 0.5f, fy - fh * 0.5f, fw, fh, Shape.Round, ColY);
 
             // shoulders + back/start: top strip, clear of the game's own corner buttons
             AddButton("LT", ControllerAction.LeftShoulder2, Anchor.Left, 16f, 640f, ShoulderW, ShoulderH, Shape.Pill);
@@ -257,7 +276,58 @@ namespace QuasimorphDroid
             }
             // d.y is in design units and h is already in pixels: both must be scaled together
             // (d.y + h was mixing them and pushed every control down by (scale-1)*height).
-            return new Rect(x, bottomGui - (d.y + d.height) * _scale, w, h);
+            float y = bottomGui - (d.y + d.height) * _scale;
+            if (_raidPanel && b.Shape == Shape.Dpad)
+            {
+                // Keep the four directions off the item grids, the body parts and the vest's quick
+                // slots, which are centred at the bottom and come closer on a narrow display.
+                int slot = b.Label == "◀" ? 0 : b.Label == "▲" ? 1 : b.Label == "▼" ? 2 : 3;
+                x = left + (Mathf.Clamp(_safe.width * .5f / _scale - 316f, 200f, 340f) + slot * 62f) * _scale;
+                y = bottomGui - 86f * _scale;
+            }
+            if (_spaceControls || _raidPanel)
+            {
+                bool itemPanel = _cargoOpen || _raidPanel;
+                if (b.Shape == Shape.Pill)
+                {
+                    // One top row, clear of the time panel and technology title.
+                    float mid = (left + right) * .5f, half = _safe.width * .5f / _scale;
+                    // In a raid it parts in the middle for the status effects, as far as the weapon
+                    // panel and the enemy counter allow.
+                    float part = _raidPanel ? Mathf.Max(0f, half - 629f) : 0f;
+                    // Displays of 3:2 and 4:3 have no room for six beside the panels in the corners.
+                    bool twoRows = half < 625f && !itemPanel && !_shuttleMap;
+                    if (b.Anchor == Anchor.Left) x = mid - (twoRows ? 223f : 380f + part - d.x) * _scale;
+                    else if (b.Anchor == Anchor.Right)
+                        x = mid + (twoRows ? 105f : 380f + part - d.x - d.width) * _scale;
+                    else x += (d.x < 0f ? -part : part) * _scale;
+                    y = Screen.height - _safe.yMax + (6f + (ShoulderH - d.height) * .5f) * _scale;
+                    if (twoRows && (b.Label == "LT" || b.Label == "RT")) y += 60f * _scale;
+                    if (_shuttleMap)
+                    {
+                        // The shuttle's mode switches take that place. LT, the one in use, goes above the d-pad.
+                        x = left + SpaceInset + 150f * _scale - w * .5f;
+                        y = bottomGui - 580f * _scale;
+                    }
+                }
+                else if (b.Label == "R3")
+                    y = bottomGui - 205f * _scale;
+                else if (!itemPanel && b.Anchor == Anchor.Right)
+                    y += 11f * _scale;     // X clear of the third row of stations
+                if (itemPanel)
+                {
+                    // Up to 16:9 B would reach into the last column of the cargo grid.
+                    if (_cargoOpen && b.Anchor == Anchor.Right && b.Shape == Shape.Round
+                        && _safe.width < 1500f * _scale) x += 12f * _scale;
+                    // The bottom strip is clear of the docked tooltip. In the Arsenal R3 stays off the
+                    // trash slot there; in a raid the game's own button fills the corner.
+                    if (b.Label == "R3" && _cargoOpen) x = right - 150f * _scale - w * .5f;
+                    if (b.Label == "L3") x = (left + right) * .5f - 264f * _scale;
+                    if (b.Label == "L3" || b.Label == "R3") y = bottomGui - 70f * _scale;
+                }
+                if (b.Anchor == Anchor.Left && b.Shape != Shape.Pill) x += SpaceInset;
+            }
+            return new Rect(x, y, w, h);
         }
 
         Rect StickBase(Stick s)
@@ -270,9 +340,12 @@ namespace QuasimorphDroid
         /// <summary>Stick centre in OnGUI space (origin top-left).</summary>
         Vector2 StickCenter(Stick s)
         {
+            // The layout can move while a thumb rests on the stick (opening a ship module). Measured
+            // from the new centre, that thumb would read as a full push sideways.
+            if (s.Finger >= 0) return s.Origin;
             float cx = s.Anchor == Anchor.Right
                 ? (_safe.x + _safe.width) - s.CenterX * _scale
-                : _safe.x + s.CenterX * _scale;
+                : _safe.x + s.CenterX * _scale + SpaceInset;
             float cy = (Screen.height - _safe.y) - s.CenterY * _scale;
             return new Vector2(cx, cy);
         }
@@ -286,25 +359,36 @@ namespace QuasimorphDroid
 
         // ------------------------------------------------------------------ frame
 
+        partial void AdjustCanvasTarget(ref float target);
+        partial void PollScaleLab();
+
         void Update()
         {
             // drive the on-device Workshop downloader's HTTP jobs + soft keyboard
             DroidHttp.Pump();
+            DroidPlatform.TickControllerChange();
             McmCompat.Tick();
+            DroidSettings.Tick();
             E2eProbe.Tick();
             E2eInput.Tick();
             PollModsKeyboard();
+#if STEAM_LOGIN
             SteamAuth.PumpMainThread();
             LaunchFlow.Tick();
             TickLoginGate();
             SteamCloud.Tick();
             SteamWorkshop.TickSubscriptions();
+#endif
             // stand in for Steam Workshop discovery: offers the mod folders (and ends Bootstrap's
             // 10 s "Awaiting Steam Workshop response" wait on the first launch frames). In the
             // steam build this happens only after the launch sequence (login -> cloud saves ->
             // subscribed mods) so the mods downloaded there load in this same launch; the game
             // clock is held at 0 meanwhile (LaunchFlow).
+#if STEAM_LOGIN
             if (!PortMods.Injected && LaunchFlow.Current == LaunchFlow.Stage.Ready) PortMods.Tick();
+#else
+            if (!PortMods.Injected) PortMods.Tick();
+#endif
             // retry until the main menu is actually shown: the game's ModdingButton only exists and
             // is active from then on (before that, MainMenuScreen is instantiated but inactive)
             MaybeUnclipModdingButton();
@@ -319,13 +403,14 @@ namespace QuasimorphDroid
                 BuildLayout();
 
             EnsureFontPresetFix();
-            MaybeFixUiScaling();
+            PollScaleLab();
             CheckMainMenu();
 #if THOR_DUAL
             ThorSecondScreen.Tick();
             HandleThorToggleTouch();
 #endif
 
+#if STEAM_LOGIN
             if (LaunchFlow.GameBlocked)
             {
                 // the launch screens / conflict dialog own all input: no virtual pad, game frozen (TickLoginGate)
@@ -333,8 +418,9 @@ namespace QuasimorphDroid
                 OverlayOwnsMouse = false;
             }
             else
+#endif
             if (DroidPlatform.OnScreenGamepad && !E2eInput.Active) HandleTouches();
-            else OverlayOwnsMouse = false;
+            else UpdateOverlayMouseOwnership(Input.touchCount);
             UpdateFps();
         }
 
@@ -343,7 +429,8 @@ namespace QuasimorphDroid
         /// Input.GetMouseButton* directly and, in Controller mode, RaycastSlotUnderCursor() returns
         /// UI.Navigation.Selected - so a D-pad/button touch was seen as a mouse click on the selected
         /// slot and started dragging the cargo item. The patched DragController skips its legacy
-        /// mouse handlers while this is set; touches outside the controls keep working natively.</summary>
+        /// mouse handlers while this is set. That includes a tap that misses every control (the d-pad
+        /// row has gaps); only in KeyboardAndMouse mode do such touches keep working natively.</summary>
         public static bool OverlayOwnsMouse { get; private set; }
 
         bool IsOverlayFinger(int fingerId)
@@ -358,8 +445,14 @@ namespace QuasimorphDroid
         static bool _lastOverlayMouseLogged;
         void UpdateOverlayMouseOwnership(int count)
         {
+            UpdatePassThrough(count);
             OverlayOwnsMouse = false;
-            if (count > 0)
+            var input = MGSC.SingletonMonoBehaviour<MGSC.InputController>.Instance;
+            if (count > 0 && input != null && input.Mode != MGSC.InputController.InputMode.KeyboardAndMouse)
+            {
+                OverlayOwnsMouse = true;
+            }
+            else if (count > 0)
             {
                 Vector2 mouse = Input.mousePosition;
                 int bestId = -1;
@@ -388,32 +481,76 @@ namespace QuasimorphDroid
             }
         }
 
+        /// <summary>
+        /// A touch that began outside the pad is game-UI input (menu tap, inventory drag). In
+        /// Controller mode the game's cursor blocker would swallow it, so put the game in
+        /// KeyboardAndMouse mode for as long as that finger lives; its own mode selection returns
+        /// to Controller when the gamepad is used again, or we restore the saved mode on lift.
+        /// </summary>
+        void UpdatePassThrough(int count)
+        {
+            var input = MGSC.SingletonMonoBehaviour<MGSC.InputController>.Instance;
+            var live = new HashSet<int>();
+            for (int i = 0; i < count; i++)
+            {
+                var t = Input.GetTouch(i);
+                live.Add(t.fingerId);
+                if (t.phase != TouchPhase.Began || IsOverlayFinger(t.fingerId)
+                    || _ignoredFingers.Contains(t.fingerId)) continue;
+                _passThroughFingers.Add(t.fingerId);
+                if (input != null && input.Mode != MGSC.InputController.InputMode.KeyboardAndMouse
+                    && !_passThroughMode)
+                {
+                    _passThroughRestoreMode = input.Mode;
+                    _passThroughMode = true;
+                    input.ChangeWorkMode(MGSC.InputController.InputMode.KeyboardAndMouse);
+                    DroidLog.Write("input: touch outside pad -> KeyboardAndMouse (restore "
+                                   + _passThroughRestoreMode + ")");
+                }
+            }
+            if (_passThroughFingers.Count > 0)
+                _passThroughFingers.RemoveWhere(id => !live.Contains(id));
+            if (_passThroughMode && _passThroughFingers.Count == 0)
+            {
+                if (input != null && input.Mode == MGSC.InputController.InputMode.KeyboardAndMouse)
+                    input.ChangeWorkMode(_passThroughRestoreMode);
+                DroidLog.Write("input: touch passthrough ended -> " + _passThroughRestoreMode);
+                _passThroughMode = false;
+            }
+        }
+
         void HandleTouches()
         {
             if (!DroidPlatform.OnScreenGamepad) { OverlayOwnsMouse = false; return; }
             var live = new HashSet<int>();
             _claimed.Clear();
+            for (int i = 0; i < _sticks.Count; i++)
+                if (_sticks[i].Finger >= 0) _claimed.Add(_sticks[i].Finger);
+            for (int i = 0; i < _buttons.Count; i++)
+                if (_buttons[i].Finger >= 0) _claimed.Add(_buttons[i].Finger);
             int count = Input.touchCount;
 
             for (int i = 0; i < count; i++)
             {
                 var t = Input.GetTouch(i);
                 live.Add(t.fingerId);
+                // At low frame rates an id can be reused before its old touch is seen to end.
+                if (t.phase == TouchPhase.Began)
+                {
+                    _ignoredFingers.Remove(t.fingerId);
+                    DropFinger(t.fingerId);
+                }
+                if (_ignoredFingers.Contains(t.fingerId)) continue;
 
                 if (DriveStick(t)) continue;
-                if (PressButton(t.fingerId, t.position)) continue;
+                if (PressButton(t)) continue;
                 // anything else stays with the game: uGUI reads the touch itself
             }
 
             for (int i = 0; i < _sticks.Count; i++)
             {
                 var s = _sticks[i];
-                if (s.Finger >= 0 && !live.Contains(s.Finger))
-                {
-                    s.Finger = -1;
-                    DroidVirtualGamepad.SetAxis(s.XAxis, 0f);
-                    DroidVirtualGamepad.SetAxis(s.YAxis, 0f);
-                }
+                if (s.Finger >= 0 && !live.Contains(s.Finger)) ReleaseStick(s);
             }
 
             for (int i = 0; i < _buttons.Count; i++)
@@ -421,6 +558,7 @@ namespace QuasimorphDroid
                 var b = _buttons[i];
                 if (b.Finger >= 0 && !live.Contains(b.Finger)) b.Finger = -1;
             }
+            _ignoredFingers.RemoveWhere(id => !live.Contains(id));
             UpdateOverlayMouseOwnership(count);
 
             // Always re-evaluate: a tap can start and end between two frames (the emulator runs at
@@ -429,7 +567,25 @@ namespace QuasimorphDroid
             ApplyButtonStates();
         }
 
-        /// <summary>A finger inside a stick's grab zone owns that stick for as long as it lives.</summary>
+        static void ReleaseStick(Stick s)
+        {
+            s.Finger = -1;
+            DroidVirtualGamepad.SetAxis(s.XAxis, 0f);
+            DroidVirtualGamepad.SetAxis(s.YAxis, 0f);
+        }
+
+        void DropFinger(int fingerId)
+        {
+            for (int i = 0; i < _sticks.Count; i++)
+                if (_sticks[i].Finger == fingerId) ReleaseStick(_sticks[i]);
+            for (int i = 0; i < _buttons.Count; i++)
+                if (_buttons[i].Finger == fingerId) _buttons[i].Finger = -1;
+            _claimed.Remove(fingerId);
+        }
+
+        /// <summary>A finger inside a stick's grab zone owns that stick for as long as it lives. The
+        /// zone is wider than the drawn ring: in that margin a button wins (A sits just above the aim
+        /// stick, R3 just below it).</summary>
         bool DriveStick(Touch t)
         {
             for (int i = 0; i < _sticks.Count; i++)
@@ -445,15 +601,35 @@ namespace QuasimorphDroid
                     }
                     continue;
                 }
-                if (_claimed.Contains(t.fingerId)) continue;
-                if ((t.position - StickCenterUnity(s)).magnitude > s.Radius * _scale * 1.35f) continue;
+                if (t.phase != TouchPhase.Began || _claimed.Contains(t.fingerId)) continue;
+                Vector2 center = StickCenterUnity(s);
+                float distance = (t.position - center).magnitude, radius = s.Radius * _scale;
+                if (distance > radius * 1.35f) continue;
+                // Around the ring a button goes first. So do the game's own buttons below it in space:
+                // a tap on START TRAVEL must not move the selection to another destination.
+                if (distance > radius && (ButtonAt(t.position) != null
+                    || _spaceControls && t.position.y < center.y - radius)) continue;
 
+                s.Origin = StickCenter(s);
                 s.Finger = t.fingerId;
                 _claimed.Add(t.fingerId);
                 UpdateStick(s, t.position);
                 return true;
             }
             return false;
+        }
+
+        // Controls that do nothing on the current screen and would cover part of it: the vest's quick
+        // slots, the map's START TRAVEL button, or the trade shuttle's mode switches.
+        bool Hidden(Btn b) => b.Label == "L3" ? _raidPanel || _spaceControls && !_cargoOpen
+                                              : _shuttleMap && b.Shape == Shape.Pill && b.Label != "LT";
+
+        Btn ButtonAt(Vector2 unity)
+        {
+            var p = ToGui(unity);
+            for (int i = 0; i < _buttons.Count; i++)
+                if (!Hidden(_buttons[i]) && ScreenRect(_buttons[i]).Contains(p)) return _buttons[i];
+            return null;
         }
 
         void UpdateStick(Stick s, Vector2 unity)
@@ -479,31 +655,43 @@ namespace QuasimorphDroid
             DroidVirtualGamepad.SetAxis(s.YAxis, dir.y * scaled);
         }
 
-        bool PressButton(int fingerId, Vector2 unity)
+        bool PressButton(Touch t)
         {
-            if (_claimed.Contains(fingerId)) return true;
-
-            for (int i = 0; i < _buttons.Count; i++)
+            int fingerId = t.fingerId;
+            Btn b = ButtonAt(t.position);
+            bool owned = _claimed.Contains(fingerId);
+            if (owned)
             {
-                var b = _buttons[i];
-                if (b.Finger >= 0) continue;
-                if (!ScreenRect(b).Contains(ToGui(unity))) continue;
-
-                b.Finger = fingerId;
-                _claimed.Add(fingerId);
-                // one frame only: the overlay runs first (-10000) and Rewired polls in the same frame,
-                // so the press is seen once. A longer hold leaks across a screen change (the title's
-                // "press any button" would confirm the next menu's item).
-                b.MinUntilFrame = Time.frameCount;
-                b.MinUntilTime = 0f;
-                return true;
+                // A thumb rolls across the d-pad without lifting: hand over to the key under it.
+                // Holding both would cancel out between Up and Down, which are neighbours in the row.
+                if (b == null || b.Finger >= 0 || b.Shape != Shape.Dpad) return true;
+                for (int i = 0; i < _buttons.Count; i++)
+                {
+                    if (_buttons[i].Finger != fingerId) continue;
+                    if (_buttons[i].Shape != Shape.Dpad) return true;
+                    _buttons[i].Finger = -1;
+                }
             }
-            return false;
+            // A finger that began elsewhere never takes a control by sliding onto it; only the
+            // frame its touch begins may acquire a new (non-d-pad-roll) control.
+            else if (t.phase != TouchPhase.Began) return false;
+            if (b == null || b.Finger >= 0) return false;
+
+            b.Finger = fingerId;
+            _claimed.Add(fingerId);
+            // one frame only: the overlay runs first (-10000), but the game sees the press on its
+            // next Rewired poll, one frame later. A longer hold leaks across a screen change (the
+            // title's "press any button" would confirm the next menu's item).
+            b.MinUntilFrame = Time.frameCount;
+            b.MinUntilTime = 0f;
+            return true;
         }
 
         int _center3Index = -1;
         bool _dbgCenter3;
         bool _onTitle;
+        MGSC.PressAnyKeyScreen _titleScreen;
+        bool _titleButtonsActive;
         float _titleCheckAt;
         bool _onMainMenu;
         float _mainMenuCheckAt;
@@ -531,35 +719,83 @@ namespace QuasimorphDroid
         /// The title screen ("PRESS ANY BUTTON") accepts any gamepad button, and the game's own main
         /// menu then evaluates the same press as Confirm on whatever it has selected - which is EXIT
         /// when the mode was not yet Controller at its OnEnable (Select(startGameBtn) is ignored in
-        /// KeyboardAndMouse mode), opening the exit dialog straight away. Two fixes while the title
-        /// screen is up: keep the game's input mode in Controller (so the menu selects START GAME)
-        /// and route the press to Center3, which no keybinding uses, so it still counts as "any
-        /// button" but is not Confirm.
+        /// KeyboardAndMouse mode), opening the exit dialog straight away. While the title screen is
+        /// up with automatic detection on, keep the game's input mode in Controller (so the menu
+        /// selects START GAME) and route the press to Center3, which no keybinding uses, so it still
+        /// counts as "any button" but is not Confirm. A saved fixed mode (automatic detection off)
+        /// is left alone.
         /// </summary>
         bool CheckTitle()
         {
-            if (Time.unscaledTime < _titleCheckAt) return _onTitle;
+            if (_onTitle)
+            {
+                if (_titleScreen != null && _titleScreen.gameObject.activeInHierarchy) return true;
+                _onTitle = false;
+                _titleScreen = null;
+                DroidLog.Write("title: onTitle=False");
+                return false;
+            }
+            if (Time.unscaledTime < _titleCheckAt) return false;
             _titleCheckAt = Time.unscaledTime + 0.2f;
             try
             {
                 var s = Resources.FindObjectsOfTypeAll<MGSC.PressAnyKeyScreen>();
-                bool was = _onTitle;
                 _onTitle = false;
+                _titleScreen = null;
                 for (int i = 0; i < s.Length; i++)
-                    if (s[i] != null && s[i].gameObject.activeInHierarchy) { _onTitle = true; break; }
+                    if (s[i] != null && s[i].gameObject.activeInHierarchy)
+                    {
+                        _onTitle = true;
+                        _titleScreen = s[i];
+                        break;
+                    }
                 if (_onTitle)
                 {
                     var ic = MGSC.SingletonMonoBehaviour<MGSC.InputController>.Instance;
-                    if (ic != null && ic.Mode != MGSC.InputController.InputMode.Controller)
+                    var gs = MGSC.SingletonMonoBehaviour<MGSC.GameSettings>.Instance;
+                    if (ic != null && gs != null && gs.AutoDetectControlsMode
+                        && ic.Mode != MGSC.InputController.InputMode.Controller)
                     {
                         ic.ChangeWorkMode(MGSC.InputController.InputMode.Controller);
-                        DroidLog.Write("title: mode -> Controller");
+                        DroidLog.Write("title: mode -> Controller (auto-detect)");
                     }
+                    DroidLog.Write("title: onTitle=True (screens=" + s.Length + ")");
                 }
-                if (was != _onTitle) DroidLog.Write("title: onTitle=" + _onTitle + " (screens=" + s.Length + ")");
             }
-            catch (Exception e) { _onTitle = false; DroidLog.Write("title check failed: " + e.GetType().Name + ": " + e.Message); }
+            catch (Exception e)
+            {
+                _onTitle = false;
+                _titleScreen = null;
+                DroidLog.Write("title check failed: " + e.GetType().Name + ": " + e.Message);
+            }
             return _onTitle;
+        }
+
+        /// <summary>The title closed while these fingers were still down: release their controls
+        /// and ignore them until they lift, so the held press does not confirm the next menu item
+        /// (or leave Center3 pressed, which would swallow controller rebinding input).</summary>
+        void ReleaseTitleFingers()
+        {
+            for (int i = 0; i < _sticks.Count; i++)
+            {
+                var s = _sticks[i];
+                if (s.Finger >= 0)
+                {
+                    _ignoredFingers.Add(s.Finger);
+                    ReleaseStick(s);
+                }
+            }
+            for (int i = 0; i < _buttons.Count; i++)
+            {
+                var b = _buttons[i];
+                if (b.Finger >= 0) _ignoredFingers.Add(b.Finger);
+                b.Finger = -1;
+                b.MinUntilFrame = 0;
+                b.MinUntilTime = 0f;
+            }
+            for (int i = 0; i < Input.touchCount; i++)
+                _ignoredFingers.Add(Input.GetTouch(i).fingerId);
+            _claimed.Clear();
         }
 
         void ApplyButtonStates()
@@ -568,6 +804,8 @@ namespace QuasimorphDroid
             int frame = Time.frameCount;
             float now = Time.unscaledTime;
             bool title = CheckTitle();
+            if (_titleButtonsActive && !title) ReleaseTitleFingers();
+            _titleButtonsActive = title;
             if (_center3Index < 0)
                 _center3Index = Array.IndexOf(DroidVirtualGamepad.ButtonActions, ControllerAction.Center3);
             bool anyDown = false;
@@ -590,6 +828,11 @@ namespace QuasimorphDroid
             {
                 if (anyDown != _dbgCenter3) { _dbgCenter3 = anyDown; DroidLog.Write("title: anyButton press -> Center3 = " + anyDown); }
                 DroidVirtualGamepad.SetButton(_center3Index, anyDown);
+            }
+            else if (!title && _center3Index >= 0)
+            {
+                if (_dbgCenter3) { _dbgCenter3 = false; DroidLog.Write("title: anyButton release -> Center3 = False"); }
+                DroidVirtualGamepad.SetButton(_center3Index, false);
             }
         }
 
@@ -649,43 +892,116 @@ namespace QuasimorphDroid
             }
         }
 
-        float _uiScaleCheckAt;
-        bool _uiScaleDone;
-        bool _uiScaleWarned;
+        CanvasScaler _scaledCanvas;
+        Vector2 _baseResolution;
+        bool _spaceControls, _leftPanel, _arsenalOpen, _cargoOpen, _shuttleMap;
+        MagnumModuleWindow _moduleWindow;
+        QDropdown _shuttleFilter;
+
+        // Keep the pad in the gap between the module list and the tech tree.
+        float SpaceInset => _leftPanel ? Mathf.Clamp(_safe.width * .25f - 150f * _scale,
+            Screen.height * .30f, Screen.height * .46f) : 0f;
+
+        // The ship overview has no sidebar. Moving the pad there hides module markers.
+        bool ModuleSidebarOpen()
+        {
+            if (_moduleWindow == null)
+                _moduleWindow = UI.Get<SpaceshipScreen>().GetComponentInChildren<MagnumModuleWindow>(true);
+            return _moduleWindow != null && _moduleWindow.isActiveAndEnabled;
+        }
+
+        static bool WindowAboveMapOrShip()
+        {
+            var views = UI.GetActiveViews();     // the top one first
+            return views.Count > 0 && !(views[0] is StarmapScreen || views[0] is SpaceshipScreen);
+        }
+
+        // Sending the trade shuttle opens the map with its mode switches along the top edge.
+        bool ShuttleMapOpen()
+        {
+            if (_shuttleFilter == null)
+                _shuttleFilter = UI.Get<StarmapScreen>().GetComponentInChildren<QDropdown>(true);
+            return _shuttleFilter != null && _shuttleFilter.isActiveAndEnabled;
+        }
 
         /// <summary>
-        /// The game's canvases scale by width (reference 640x360). On a phone that is wider than
-        /// 16:9 - 2640x1200 is 2.2:1 - matching the width leaves only ~291 logical pixels of height
-        /// instead of 360, so tall panels (spaceship modules, trade, inventory) run off the bottom
-        /// edge. Expand scales by the smaller of the two axes, which always fits.
+        /// Pick the pad layout and the canvas multiplier for the current screen. Ask whether a screen
+        /// is showing, not whether it is on top: item menus, confirmations and dialogues open above it,
+        /// and the pad must not jump onto them.
+        /// </summary>
+        float SpaceScale(float aspect)
+        {
+            _raidHealth = UI.IsShowing<HealthScreen>();
+            _raidPanel = _raidHealth || UI.IsShowing<InventoryScreen>();
+            _arsenalOpen = UI.IsShowing<ArsenalScreen>();
+            // The implant screen has the arsenal's cargo grid and buttons.
+            _cargoOpen = _arsenalOpen || UI.IsShowing<AugmentationScreen>();
+            bool map = UI.IsShowing<StarmapScreen>();
+            bool ship = UI.IsShowing<SpaceshipScreen>() || UI.IsShowing<MagnumModuleTechTreeWindow>();
+            // On tablets the gap beside the list is too small to clear the window that opens there.
+            _leftPanel = !_cargoOpen && (map || ship && ModuleSidebarOpen())
+                         && (aspect > 1.7f || !WindowAboveMapOrShip());
+            _shuttleMap = map && ShuttleMapOpen();
+            _spaceControls = _cargoOpen || map || ship || UI.IsShowing<SpaceHudScreen>();
+            TrackTooltip(_spaceControls || _raidPanel || DroidPlatform.OnScreenGamepad);
+            if (_raidPanel || !_spaceControls) return 1f;
+            // The arsenal tooltip extends beyond its grid. Leave room on its right.
+            if (_cargoOpen) return Mathf.Clamp(aspect / 2f, 1f, 1.15f);
+            return Mathf.Clamp(aspect / 1.8f, 1f, 1.25f);
+        }
+        bool _uiScaleWarned;
+
+        // After the game's updates and before the canvas renders, so a screen is never drawn at the
+        // scale of the one before it.
+        void LateUpdate() => MaybeFixUiScaling();
+
+        static void SetReference(CanvasScaler scaler, Vector2 resolution)
+        {
+            if (scaler.referenceResolution == resolution) return;
+            scaler.referenceResolution = resolution;
+            // UI.LateUpdate runs next and saves the focused element as a pixel position. At the old
+            // scale, closing a dialogue would bring the cursor back to a different element.
+            Canvas.ForceUpdateCanvases();
+        }
+
+        /// <summary>
+        /// Match height first so wide displays do not crop tall panels.
+        /// Apply the active screen's multiplier relative to the original canvas.
         /// </summary>
         void MaybeFixUiScaling()
         {
-            if (Time.unscaledTime < _uiScaleCheckAt) return;
-            _uiScaleCheckAt = Time.unscaledTime + 1f;
             try
             {
                 float aspect = Screen.width / (float)Screen.height;
-                if (aspect <= 4f / 3f) return;
-
-                Canvas canvas;
-                try { canvas = UI.Canvas; } catch { return; }     // UI not up yet
+                if (MGSC.SingletonMonoBehaviour<UI>.Instance == null) return;     // UI not up yet
+                Canvas canvas = UI.Canvas;
                 if (canvas == null) return;
-                float target = Screen.height / 480f;
+                float multiplier = SpaceScale(aspect);
+                if (aspect <= 4f / 3f)
+                {
+                    // Narrow displays keep the game's own scale; only the pad layout applies.
+                    if (_scaledCanvas != null) SetReference(_scaledCanvas, _baseResolution);
+                    return;
+                }
+                AdjustCanvasTarget(ref multiplier);
+                float target = Screen.height / 480f * multiplier;
 
                 var scaler = canvas.GetComponent<CanvasScaler>();
                 if (scaler != null && scaler.isActiveAndEnabled
                     && scaler.uiScaleMode == CanvasScaler.ScaleMode.ScaleWithScreenSize)
                 {
-                    if (!_uiScaleDone)
+                    if (_scaledCanvas != scaler)
                     {
                         DroidLog.Write("ui scaler on UI canvas: mwh " + scaler.matchWidthOrHeight + " ref "
                                        + scaler.referenceResolution + " on " + Screen.width + "x" + Screen.height
                                        + " -> match height (scaleFactor " + canvas.scaleFactor.ToString("0.###")
                                        + " -> " + target.ToString("0.###") + ")");
-                        scaler.matchWidthOrHeight = 1f;
-                        _uiScaleDone = true;
+                        _scaledCanvas = scaler;
+                        _baseResolution = scaler.referenceResolution;
                     }
+                    // The game's UIScaleFixer turns this off again whenever the surface size changes.
+                    if (scaler.matchWidthOrHeight != 1f) scaler.matchWidthOrHeight = 1f;
+                    SetReference(scaler, _baseResolution / multiplier);
                     return;
                 }
 
@@ -803,6 +1119,7 @@ namespace QuasimorphDroid
             EnsureResources();
             GUI.depth = -1000;
 
+#if STEAM_LOGIN
             // Pre-game launch sequence: splash -> Steam sign-in (if needed) -> Steam Cloud save
             // reconciliation (cloud conflict dialog on top of it) -> subscribed mods progress.
             if (LaunchFlow.Current != LaunchFlow.Stage.Ready)
@@ -820,9 +1137,12 @@ namespace QuasimorphDroid
                 DrawCloudConflict();
                 return;
             }
+#endif
 
             // A connected physical controller is driven by Rewired's own Android input source; the
             // touch gamepad must not be drawn (and must not take touches) at the same time.
+            if (!string.IsNullOrEmpty(DroidPlatform.ControllerNotice))
+                GUI.Label(new Rect(0f, 84f * _scale, Screen.width, 28f * _scale), DroidPlatform.ControllerNotice, _small);
             if (DroidPlatform.OnScreenGamepad)
             {
                 for (int i = 0; i < _sticks.Count; i++) DrawStick(_sticks[i]);
@@ -837,22 +1157,28 @@ namespace QuasimorphDroid
                     Blit(r, new Color(0.08f, 0.10f, 0.13f, 0.40f));
                     dcx += r.center.x; dcy += r.center.y; dn++;
                 }
-                if (dn > 0)
+                if (dn > 0 && !_raidPanel)      // the raid row has no centre
                 {
                     dcx /= dn; dcy /= dn;
                     float cs = PadCell * _scale;
                     Blit(new Rect(dcx - cs * 0.5f, dcy - cs * 0.5f, cs, cs), new Color(0.08f, 0.10f, 0.13f, 0.40f));
                 }
 
-                for (int i = 0; i < _buttons.Count; i++) DrawButton(_buttons[i]);
+                for (int i = 0; i < _buttons.Count; i++)
+                    if (!Hidden(_buttons[i])) DrawButton(_buttons[i]);
             }
 
             DrawHudText();
 #if THOR_DUAL
             DrawThorOptionsToggle();
 #endif
+#if !STEAM_LOGIN
+            DrawModsUi();
+#endif
+            DrawTooltipSizeRow();
         }
 
+#if STEAM_LOGIN
         // ------------------------------------------------------------------ steam login gate
 
         void TickLoginGate()
@@ -1115,6 +1441,7 @@ namespace QuasimorphDroid
         void DrawLoginLeft(float x, float y, float w, float s)
         {
             float yy = y;
+            bool checking = SteamAuth.Checking;
             if (SteamAuth.NeedCode)
             {
                 GUI.Label(new Rect(x, yy, w, 20f * s), "STEAM GUARD", _lgBlue);
@@ -1134,7 +1461,7 @@ namespace QuasimorphDroid
                     GUI.Label(new Rect(x, yy, w, 34f * s), SteamAuth.Status, _lgSmall);
                     yy += 26f * s;
                 }
-                if (SteamLink(new Rect(x, yy, w, 22f * s), "Use the QR code instead"))
+                if (!checking && SteamLink(new Rect(x, yy, w, 22f * s), "Use the QR code instead"))
                 {
                     _loginCode = "";
                     _loginModePassword = false;
@@ -1161,7 +1488,7 @@ namespace QuasimorphDroid
             yy += 30f * s;
 
             float bw = Mathf.Min(w * 0.72f, 300f * s);
-            bool canSignIn = !string.IsNullOrEmpty(_loginAccount) && !string.IsNullOrEmpty(_loginPassword);
+            bool canSignIn = !checking && !string.IsNullOrEmpty(_loginAccount) && !string.IsNullOrEmpty(_loginPassword);
             if (SteamButton(new Rect(x + (w - bw) * 0.5f, yy, bw, 42f * s), "SIGN IN", true, !canSignIn))
             {
                 if (canSignIn)
@@ -1192,6 +1519,11 @@ namespace QuasimorphDroid
             float yy = y;
             GUI.Label(new Rect(x, yy, w, 20f * s), "OR SIGN IN WITH QR", _lgBlue);
             yy += 22f * s;
+            if (SteamAuth.Checking)
+            {
+                GUI.Label(new Rect(x, yy + 54f * s, w, 44f * s), "Checking your Steam sign-in...", _lgSmall);
+                return;
+            }
             var qr = SteamAuth.Qr;
             float qsize = Mathf.Min(w - 16f * s, 230f * s);
             float qx = x + (w - qsize) * 0.5f;
@@ -1631,7 +1963,7 @@ namespace QuasimorphDroid
             if (GUI.Button(new Rect(x + w - cw, panel.yMax - pad - ch, cw, ch), "Cancel", _ccCancel))
                 SteamCloud.CancelConflict();
             GUI.Label(new Rect(x, panel.yMax - pad - 56f * s, w - cw - 18f * s, 54f * s),
-                "Note: You will need to choose a version to keep before launching the application.", _ccNote);
+                "Cancel skips cloud sync for now; it will retry automatically.", _ccNote);
         }
 
         bool ConflictCard(Rect r, bool cloud)
@@ -1729,6 +2061,7 @@ namespace QuasimorphDroid
             tex.hideFlags = HideFlags.HideAndDontSave;
             return tex;
         }
+#endif
 
         // ------------------------------------------------------------------ workshop downloader
 
@@ -1758,6 +2091,8 @@ namespace QuasimorphDroid
 
         void DrawModsUi()
         {
+            // Keep the top shoulder row free of the optional downloader: on 16:9 it covers RT.
+            if ((_spaceControls || _raidPanel) && !_modsOpen) return;
             // toggle button, left of the port version stamp (top-right HUD corner)
             var toggle = new Rect(Screen.width - 480 * _scale, 4 * _scale, 140 * _scale, 30 * _scale);
             if (GUI.Button(toggle, "GET MODS"))
@@ -1789,6 +2124,7 @@ namespace QuasimorphDroid
 
             GUI.Label(new Rect(x, y, w, 26 * s), "Download from the Steam Workshop", _modTitleStyle);
             y += 32 * s;
+#if STEAM_LOGIN
             if (SteamAuth.LoggedIn)
             {
                 GUI.Label(new Rect(x, y + 2 * s, w - 150 * s, 20 * s), "Steam account: " + SteamAuth.AccountName, _modLblStyle);
@@ -1822,6 +2158,7 @@ namespace QuasimorphDroid
                     y += rh + 4 * s;
                 }
             }
+#endif
 
             if (!SteamWorkshop.Busy)
             {
@@ -1926,11 +2263,21 @@ namespace QuasimorphDroid
 
         void DrawHudText()
         {
-            // Steam account label + sign-out button: only on the main menu, nothing else in the HUD.
+#if !STEAM_LOGIN
+            DrawFps();
+            var stamp = "port " + PortVersion.Text;
+            if (!_raidPanel)     // RT is there
+                GUI.Label(new Rect(Screen.width - 330 * _scale, 6 * _scale, 322 * _scale, 24 * _scale), stamp, _small);
+#else
+            // Steam account label, cloud status/button and sign-out: only on the main menu.
             if (SteamAuth.LoggedIn && CheckMainMenu())
             {
                 GUI.Label(new Rect(Screen.width - 640 * _scale, 34 * _scale, 300 * _scale, 22 * _scale),
                     "Steam: " + SteamAuth.AccountName, _small);
+                if (GUI.Button(new Rect(Screen.width - 480 * _scale, 30 * _scale, 132 * _scale, 30 * _scale), "SYNC CLOUD"))
+                    SteamCloud.StartSync("manual");
+                GUI.Label(new Rect(Screen.width - 640 * _scale, 58 * _scale, 430 * _scale, 22 * _scale),
+                    SteamCloud.StatusLine(), _small);
                 if (GUI.Button(new Rect(Screen.width - 340 * _scale, 30 * _scale, 132 * _scale, 30 * _scale), "SIGN OUT"))
                 {
                     DroidLog.Write("steam: sign out pressed");
@@ -1938,6 +2285,7 @@ namespace QuasimorphDroid
                     _modsOpen = false;
                 }
             }
+#endif
         }
 
 #if THOR_DUAL
@@ -1989,7 +2337,8 @@ namespace QuasimorphDroid
             int errs = ThorSecondScreen.ErrorCount;
             if (errs > 0)
             {
-                var sr = new Rect(r.x, r.yMax + 2f * _scale, r.width, 34f * _scale);
+                // Beside the toggle: the tooltip sizes are below it.
+                var sr = new Rect(r.x - r.width - 6f * _scale, r.y, r.width, 34f * _scale);
                 GUI.color = new Color(0.02f, 0.04f, 0.05f, 0.92f);
                 GUI.DrawTexture(sr, _white);
                 GUI.color = old;
@@ -2008,12 +2357,13 @@ namespace QuasimorphDroid
         /// menu) is anchored 20/28 units from the top-right corner, i.e. ~42/59 px on a 2340-wide
         /// screen. A phone with rounded corners clips that area, so the button is there but invisible
         /// and untappable; emulators have square corners and show it. Nudge it inside the screen's
-        /// corner margin, once, when the main menu is up. Nothing is added - only the game's button
-        /// is moved.
+        /// corner margin whenever the main menu is up. The menu can build a fresh button on each
+        /// return, so the moved RectTransform is remembered and a new one is moved again. Nothing is
+        /// added - only the game's button is moved.
         /// </summary>
         void MaybeUnclipModdingButton()
         {
-            if (_unclippedMods || Time.realtimeSinceStartup < 8f) return;
+            if (Time.realtimeSinceStartup < 8f) return;
             float now = Time.realtimeSinceStartup;
             if (now - _unclipTried < 5f) return;
             _unclipTried = now;
@@ -2033,20 +2383,49 @@ namespace QuasimorphDroid
                 }
                 if (live == null) return;      // the main menu is not up yet; LogState reports it
 
+                bool newButton = !ReferenceEquals(live, _modButton);
+                if (newButton)
+                {
+                    _modButton = live;
+                    _modButtonPinned = false;
+                    _modButtonAttempts = 0;
+                    _modButtonState = -1;
+                }
+                else if (_modButtonPinned)
+                {
+                    // If the game re-lays the pinned button out, pin it again; otherwise leave it.
+                    if (live.anchorMin == new Vector2(0f, 1f)
+                        && live.anchorMax == new Vector2(0f, 1f)
+                        && live.pivot == new Vector2(0f, 1f)
+                        && (live.anchoredPosition - _modButtonPinnedPos).sqrMagnitude < 0.01f)
+                        return;
+                    DroidLog.Write("mods: button '" + live.name + "' was laid out again - moving it back");
+                    _modButtonPinned = false;
+                    _modButtonState = -1;
+                    _modButtonAttempts = 0;
+                }
+
                 Vector2 center = RectTransformUtility.WorldToScreenPoint(null, live.position);
                 float w = live.rect.width * live.lossyScale.x, h = live.rect.height * live.lossyScale.y;
                 float minInset = Mathf.Max(28f * _scale, 0.055f * Mathf.Min(Screen.width, Screen.height));
                 float rightGap = Screen.width - center.x - w * 0.5f;
                 float topGap = Screen.height - center.y - h * 0.5f;   // Screen.height origin: bottom
                 bool clipped = rightGap < minInset || topGap < minInset;
-                DroidLog.Write(string.Format(
-                    "mods: button '{0}' screen={1:F0},{2:F0} gaps={3:F0}/{4:F0} minInset={5:F0} -> {6}",
-                    live.name, center.x, center.y, rightGap, topGap, minInset, clipped ? "clipped, moving it" : "already clear"));
-                if (!clipped) { _unclippedMods = true; return; }
+                int state = clipped ? 1 : 0;
+                if (state != _modButtonState)
+                {
+                    DroidLog.Write(string.Format(
+                        "mods: button '{0}' screen={1:F0},{2:F0} gaps={3:F0}/{4:F0} minInset={5:F0} -> {6}",
+                        live.name, center.x, center.y, rightGap, topGap, minInset,
+                        clipped ? "clipped, moving it" : "already clear"));
+                    _modButtonState = state;
+                    _modButtonAttempts = 0;
+                }
+                if (!clipped) return;
 
                 // Two attempts, because the game owns this transform: if it re-lays the button out every
                 // frame, anchoredPosition alone is not enough and it goes back to the corner anyway.
-                int attempt = ++_unclipAttempt;
+                int attempt = ++_modButtonAttempts;
                 if (attempt == 1)
                 {
                     // The corner already holds the game-editor and full-version buttons, so a small
@@ -2061,12 +2440,13 @@ namespace QuasimorphDroid
                 {
                     // Pinned to the top-left of the canvas instead: immune to whatever anchoring the
                     // game uses, and clear of everything in the top-right.
+                    _modButtonPinnedPos = new Vector2(12f * _scale, -12f * _scale);
                     live.anchorMin = live.anchorMax = new Vector2(0f, 1f);
                     live.pivot = new Vector2(0f, 1f);
-                    live.anchoredPosition = new Vector2(12f * _scale, -12f * _scale);
+                    live.anchoredPosition = _modButtonPinnedPos;
+                    _modButtonPinned = true;
                     DroidLog.Write("mods: button '" + live.name + "' still clipped - pinned to the top-left of the canvas");
                 }
-                _unclippedMods = true;      // stop trying either way; LogState reports the truth
             }
             catch (Exception e) { DroidLog.Write("mods: unclip failed: " + e); }
         }
@@ -2094,6 +2474,7 @@ namespace QuasimorphDroid
             // Phones with rounded corners clip the very corner of the screen (the emulator does not,
             // so this only shows up on the device): keep the counter clear of it.
             var r = new Rect(64 * _scale, 34 * _scale, 200 * _scale, 26 * _scale);
+            if (_leftPanel) r.y = Screen.height - _safe.yMax + 5f * _scale;
             // one pixel of shadow so it stays readable over the bright planet / title screen
             GUI.Label(new Rect(r.x + 1.5f, r.y + 1.5f, r.width, r.height), text, _fpsShadow);
             GUI.Label(r, text, _fpsStyle);

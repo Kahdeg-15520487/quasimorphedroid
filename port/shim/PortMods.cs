@@ -187,6 +187,7 @@ namespace QuasimorphDroid
                 foreach (var dir in dirs)
                 {
                     if (!File.Exists(Path.Combine(dir, Manifest))) continue;
+                    FixMcmBundle(dir);
                     n++;
                     items[0x51000000UL + (ulong)n] = new WorkshopItem
                     {
@@ -207,6 +208,24 @@ namespace QuasimorphDroid
                 Injected = true;
                 DroidLog.Write("mods: injection failed: " + e);
             }
+        }
+
+        /// <summary>
+        /// Mod Config Menu loads its Unity 2022 bundle when the game version contains "1.0", and our
+        /// date stamp does on 1-9 January and 1-9 November. The font shader in that bundle is Direct3D
+        /// only, so parts of the menu would have no text. Give it the Unity 6 bundle under both names.
+        /// </summary>
+        static void FixMcmBundle(string dir)
+        {
+            try
+            {
+                string old = Path.Combine(dir, "mcmassets"), unity6 = Path.Combine(dir, "mcmassets6");
+                if (!File.Exists(old) || !File.Exists(unity6)
+                    || new FileInfo(old).Length == new FileInfo(unity6).Length) return;
+                File.Copy(unity6, old, true);
+                DroidLog.Write("mods: MCM uses its Unity 6 bundle in every build");
+            }
+            catch (Exception e) { DroidLog.Write("mods: MCM bundle: " + e.Message); }
         }
 
         /// <summary>

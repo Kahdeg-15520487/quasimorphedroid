@@ -19,6 +19,26 @@ namespace QuasimorphDroid
     {
         static bool _overlayCreated;
         static bool _worldReady;
+        static string _controllerSnapshot;
+        static bool _controllerSnapshotSet;
+        static float _nextControllerCheck;
+
+        /// <summary>Non-empty when the physical controller set changes after startup; shown once
+        /// until the player restarts, because Rewired chooses its platform only at launch.</summary>
+        public static string ControllerNotice { get; private set; } = "";
+
+        public static void TickControllerChange()
+        {
+            if (!_controllerSnapshotSet || !string.IsNullOrEmpty(ControllerNotice)) return;
+            if (Time.unscaledTime < _nextControllerCheck) return;
+            _nextControllerCheck = Time.unscaledTime + 1f;
+            string names = PhysicalControllerNames();
+            if (string.Equals(names, _controllerSnapshot, StringComparison.Ordinal)) return;
+            ControllerNotice = names.Length > 0
+                ? "Controller connected - restart the game to use it."
+                : "Controller disconnected - restart the game to restore controls.";
+            DroidLog.Write("platform: controller set changed; restart required: " + names);
+        }
 
         /// <summary>True when the touch overlay's on-screen gamepad is the active controller.</summary>
         public static bool OnScreenGamepad { get; private set; } = true;
@@ -60,7 +80,9 @@ namespace QuasimorphDroid
         {
             try
             {
+#if STEAM_LOGIN
                 if (LaunchFlow.GameBlocked) return false;      // launch screens / conflict dialog own the input
+#endif
                 var codes = MGSC.InputHelper._allKeyCodes;
                 for (int i = 0; i < codes.Length; i++)
                 {
@@ -79,7 +101,9 @@ namespace QuasimorphDroid
         /// <summary>PressAnyKeyScreen.Update replacement: a real key or any touch dismisses the title.</summary>
         public static bool TitleInputPressed()
         {
+#if STEAM_LOGIN
             if (LaunchFlow.GameBlocked) return false;          // not until the launch sequence is done / dialog closed
+#endif
             return AnyKeyboardKeyPressed() || Input.touchCount > 0;
         }
 
@@ -89,6 +113,8 @@ namespace QuasimorphDroid
             DoInit();
             string names = PhysicalControllerNames();
             bool physical = names.Length > 0;
+            _controllerSnapshot = names;
+            _controllerSnapshotSet = true;
             OnScreenGamepad = !physical;
             DroidLog.Write("platform: " + (physical
                 ? "Android (physical controller: " + names + ") - on-screen gamepad off"
@@ -191,6 +217,7 @@ namespace QuasimorphDroid
                 PortMods.EnsureExtracted();
                 AddressableBundles.Install();
                 ApplyCompatDefaults();
+                DroidSettings.Load();
             }
             catch (Exception e) { DroidLog.Write(e); }
             EnsureOverlay();

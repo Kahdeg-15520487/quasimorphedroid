@@ -56,6 +56,7 @@ namespace QuasimorphDroid
         /// <summary>Set only after a positive CMsgClientGetAppOwnershipTicket result with a ticket.</summary>
         internal static volatile bool OwnershipConfirmed;
         public static volatile bool Busy;
+        public static bool Checking => Busy && Stage == LoginStage.Confirming;
         /// <summary>True while a restored saved login is being checked with Steam (the UI must not
         /// show the sign-in form yet; the game stays blocked either way).</summary>
         public static volatile bool Verifying;

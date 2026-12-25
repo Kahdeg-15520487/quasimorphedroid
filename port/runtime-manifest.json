@@ -5,7 +5,7 @@
   "package": "com.quasimorph.droid",
   "obb_guid": "f2b8c5e1-9a47-4d3e-8c6a-5f1d0e2b7a93",
   "steam_appid": 2059170,
-  "shim_sha256": "c04822de8b92ba50ba423253819281b86214e5bbe645fd7d22447e60ba4589b9",
+  "shim_sha256": "463f7a9b991f868a06bb4bab8d3c0b50c45b57578df31c6cbd1637c39783fff8",
   "zstd_sha256": "28f3f75c48762720795a3d2f23118d9695ea39218f15de0c2679c0c199b55684",
   "harmony_sha256": "550974a2089fc7a66e4f5f5baac9c6d7b8e1cc0fc0cf6f6b42b7d6f8ac747590",
   "required_managed": [
