@@ -19,6 +19,8 @@ namespace Quasimorph.Companion
         public MGSC.State State;
         public bool IsRaid;
         public float Time;
+        // Page/screen id currently being built or updated, so element diagnostics name the page.
+        public string ScreenId = string.Empty;
 
         public T Get<T>() where T : class
         {

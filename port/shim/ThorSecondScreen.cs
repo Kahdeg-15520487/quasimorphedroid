@@ -23,9 +23,13 @@ namespace QuasimorphDroid
         static float _nextTick, _nextDisplayCheck;
         static bool _optionsOpen;
         static float _optionsCheckAt;
+        static bool _windowOpen, _showFailureLogged, _activityStopped;
+        static float _wantSince, _nextShowRetry;
 
         sealed class AndroidTransport : ICompanionTransport
         {
+            sbyte[] _signed;
+
             public void Log(string message)
             {
                 try { DroidLog.Write("companion: " + message); } catch { }
@@ -36,7 +40,11 @@ namespace QuasimorphDroid
                 try
                 {
                     if (_bridge == null) return false;
-                    _bridge.CallStatic("update", rgba, width, height);
+                    // Java bytes are signed: passing byte[] makes Unity log two warnings with stack
+                    // traces per frame. Copy into a reused sbyte[] for the JNI call.
+                    if (_signed == null || _signed.Length != rgba.Length) _signed = new sbyte[rgba.Length];
+                    Buffer.BlockCopy(rgba, 0, _signed, 0, rgba.Length);
+                    _bridge.CallStatic("update", _signed, width, height);
                     return true;
                 }
                 catch (Exception e)
@@ -49,6 +57,7 @@ namespace QuasimorphDroid
 
         public static bool Enabled { get { return PlayerPrefs.GetInt(PrefKey, 1) == 1; } }
         public static bool HasDisplay { get { return _hasDisplay; } }
+        public static bool IsWindowOpen { get { return _windowOpen; } }
         public static int ErrorCount { get { try { return CompanionRuntime.ErrorCount; } catch { return 0; } } }
         public static string DiagnosticsSummary { get { try { return Quasimorph.Companion.CompanionDiagnostics.LastSummary(); } catch { return ""; } } }
 
@@ -113,7 +122,9 @@ namespace QuasimorphDroid
 
         static bool GameReady()
         {
+#if STEAM_LOGIN
             try { if (LaunchFlow.Current != LaunchFlow.Stage.Ready) return false; } catch { }
+#endif
             try { return MGSC.SingletonMonoBehaviour<MGSC.UI>.Instance != null; }
             catch { return false; }
         }
@@ -142,9 +153,68 @@ namespace QuasimorphDroid
                     _applied = want ? 1 : 0;
                     _bridge.CallStatic("setEnabled", want);
                     try { CompanionRuntime.ResetTransport(); } catch { }
+                    _windowOpen = false;
+                    _showFailureLogged = false;
+                    _wantSince = Time.unscaledTime;
+                    _nextShowRetry = 0f;
                     DroidLog.Write("thor: companion " + (want ? "on" : "off"));
                 }
                 if (!want) return;
+                bool stopped = false;
+                try { stopped = _bridge.CallStatic<bool>("isStopped"); } catch { }
+                if (!stopped)
+                {
+                    if (_activityStopped)
+                    {
+                        _activityStopped = false;
+                        _wantSince = Time.unscaledTime;
+                        _nextShowRetry = 0f;
+                    }
+                    bool shown = false;
+                    try { shown = _bridge.CallStatic<bool>("isShown"); } catch { }
+                    if (shown)
+                    {
+                        if (!_windowOpen)
+                        {
+                            _windowOpen = true;
+                            try { CompanionRuntime.ResetTransport(); } catch { }
+                        }
+                        _showFailureLogged = false;
+                        _nextShowRetry = 0f;
+                    }
+                    else
+                    {
+                        _windowOpen = false;
+                        float now = Time.unscaledTime;
+                        if (now - _wantSince >= 2f)
+                        {
+                            if (!_showFailureLogged)
+                            {
+                                _showFailureLogged = true;
+                                DroidLog.Write("thor: companion window failed to open; retrying");
+                                try
+                                {
+                                    CompanionDiagnostics.Report("display", null,
+                                        "The companion window could not be opened on the secondary display; retrying.",
+                                        title: "COMPANION DISPLAY ERROR");
+                                }
+                                catch { }
+                            }
+                            if (now >= _nextShowRetry)
+                            {
+                                _nextShowRetry = now + 4.5f;
+                                _bridge.CallStatic("setEnabled", true);
+                                try { CompanionRuntime.ResetTransport(); } catch { }
+                            }
+                        }
+                    }
+                }
+                else
+                {
+                    _activityStopped = true;
+                    _windowOpen = false;
+                    _showFailureLogged = false;
+                }
                 if (!GameReady()) return;
                 try
                 {

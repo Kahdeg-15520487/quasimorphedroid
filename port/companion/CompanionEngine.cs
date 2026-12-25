@@ -198,7 +198,7 @@ namespace Quasimorph.Companion
                 if (_pageIndex < 0 || _pageIndex >= pages.Count) _pageIndex = 0;
                 string wantScreen = pages[_pageIndex];
                 var st = GetState();
-                var ctx = new CompanionContext { State = st, IsRaid = raid, Time = Time.unscaledTime };
+                var ctx = new CompanionContext { State = st, IsRaid = raid, Time = Time.unscaledTime, ScreenId = wantScreen };
 
                 if (_activeScreenId != wantScreen || _activeScreen == null)
                     SwitchScreen(wantScreen, ctx);
@@ -308,10 +308,18 @@ namespace Quasimorph.Companion
                     _layout = CompanionLayout.LoadResource("companion-layout-readable.json", out issues);
                     if (_layout == null || issues.Count > 0)
                     {
-                        CompanionDiagnostics.Report("load", null,
-                            "Readable companion layout was invalid; falling back to the compact layout. " + CompanionDiagnostics.GetExportHint(),
-                            jsonPath: "companion-layout-readable.json", actual: issues.Count + " issues", expected: "valid readable layout",
-                            title: "LAYOUT ERROR");
+                        if (issues.Count > 0)
+                        {
+                            for (int i = 0; i < issues.Count; i++)
+                                CompanionDiagnostics.ReportIssue(issues[i]);
+                        }
+                        else
+                        {
+                            CompanionDiagnostics.Report("load", null,
+                                "Readable companion layout was invalid; falling back to the compact layout. " + CompanionDiagnostics.GetExportHint(),
+                                jsonPath: "companion-layout-readable.json", actual: "invalid", expected: "valid readable layout",
+                                title: "LAYOUT ERROR");
+                        }
                         issues.Clear();
                         _layout = null;
                     }
@@ -532,7 +540,7 @@ namespace Quasimorph.Companion
                         if (spec == null) continue;
                         var er = new ElementRuntime { Spec = spec, Index = ei, Panel = pr };
                         pr.Elements.Add(er);
-                        BuildElement(er, pr.Holder, new Vector2(w, h), ctx);
+                        BuildElement(er, pr.Holder, new Vector2(w, h), ctx, screen.Id);
                     }
                 }
                 catch (Exception e)
@@ -563,13 +571,13 @@ namespace Quasimorph.Companion
             catch { }
         }
 
-        static void BuildElement(ElementRuntime er, RectTransform holder, Vector2 panelSize, CompanionContext ctx)
+        static void BuildElement(ElementRuntime er, RectTransform holder, Vector2 panelSize, CompanionContext ctx, string screenId)
         {
             if (!CompanionRegistry.Contains(er.Spec.Id))
             {
                 var rec = CompanionDiagnostics.Report("resolve element", null,
                     "Is the element registered? Check the id spelling and that its adapter/mod is loaded before the companion builds.",
-                    screen: _activeScreenId, panel: er.Panel.Placement.Panel, element: er.Spec.Id,
+                    screen: screenId, panel: er.Panel.Placement.Panel, element: er.Spec.Id,
                     jsonPath: "panels." + er.Panel.Placement.Panel + ".elements[" + er.Index + "].id",
                     actual: er.Spec.Id, expected: "registered element id", title: "UNKNOWN ELEMENT");
                 ShowElementCard(er, rec);
@@ -594,7 +602,7 @@ namespace Quasimorph.Companion
             {
                 var rec = CompanionDiagnostics.Report("build element", e,
                     "Element '" + er.Spec.Id + "' failed to build in panel '" + er.Panel.Placement.Panel + "'. Check the prefab and state; " + CompanionDiagnostics.GetExportHint(),
-                    screen: _activeScreenId, slot: er.Panel.Placement.Slot, panel: er.Panel.Placement.Panel,
+                    screen: screenId, slot: er.Panel.Placement.Slot, panel: er.Panel.Placement.Panel,
                     element: er.Spec.Id, title: "ELEMENT ERROR");
                 ShowElementCard(er, rec);
                 er.Failures = 3;

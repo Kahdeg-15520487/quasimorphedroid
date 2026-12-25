@@ -955,7 +955,7 @@ namespace Quasimorph.Companion
                     {
                         CompanionDiagnostics.Report("build mission entry", ee,
                             "Mission '" + m.StoryId + "' at station '" + m.StationId + "' could not be built. Check the mission fields/station data or companion-errors.txt.",
-                            screen: "space", panel: "mission", element: "space.mission", title: "MISSION ENTRY ERROR");
+                            screen: ctx.ScreenId, panel: "mission", element: "space.mission", title: "MISSION ENTRY ERROR");
                     }
                 }
             }

@@ -47,15 +47,23 @@ namespace Quasimorph.Companion
             CompanionUi.HideDeep(_win, "AirBlock");
             CompanionUi.HideDeep(_win, "InfectionBlock");
             CompanionUi.HideDeep(_win, "PoisoningBlock");
+            // The prefab is authored for a 314x167 window. Center its bottom-left content in the
+            // larger companion cell by moving each bottom-left anchored child of Background.
+            float dx = (size.x - 314f) * 0.5f;
             float dy = (size.y - 167f) * 0.5f;
-            if (Mathf.Abs(dy) > 0.01f)
+            if (Mathf.Abs(dx) > 0.01f || Mathf.Abs(dy) > 0.01f)
             {
-                for (int i = 0; i < _win.childCount; i++)
+                var bg = CompanionUi.FindDeep(_win, "Background") as RectTransform;
+                if (bg != null)
                 {
-                    var ch = _win.GetChild(i) as RectTransform;
-                    if (ch == null || ch.name == "Background" || ch.name == "CaptionBlock") continue;
-                    if (ch.anchorMin.y < 0.25f && ch.anchorMax.y < 0.25f)
-                        ch.anchoredPosition = new Vector2(ch.anchoredPosition.x, ch.anchoredPosition.y + dy);
+                    for (int i = 0; i < bg.childCount; i++)
+                    {
+                        var ch = bg.GetChild(i) as RectTransform;
+                        if (ch == null) continue;
+                        if (ch.anchorMin.x < 0.25f && ch.anchorMax.x < 0.25f &&
+                            ch.anchorMin.y < 0.25f && ch.anchorMax.y < 0.25f)
+                            ch.anchoredPosition = new Vector2(ch.anchoredPosition.x + dx, ch.anchoredPosition.y + dy);
+                    }
                 }
             }
             _healthBar = _win.GetComponentInChildren<PlayerHealthBar>(true);
@@ -124,6 +132,8 @@ namespace Quasimorph.Companion
         TextMeshProUGUI _stageName;
         RectTransform _content;
         RectTransform _viewport;
+        RectTransform _workspace;
+        GameObject _signalLost;
 
         public RectTransform Build(Transform parent, Vector2 size)
         {
@@ -137,13 +147,13 @@ namespace Quasimorph.Companion
             _content = (RectTransform)content;
             _content.SetParent(parent, false);
             CompanionUi.Stretch(_content);
-            var ws = CompanionUi.FindDeep(_content, "MinimapWorkspace") as RectTransform;
-            if (ws != null)
+            _workspace = CompanionUi.FindDeep(_content, "MinimapWorkspace") as RectTransform;
+            if (_workspace != null)
             {
-                ws.anchorMin = ws.anchorMax = new Vector2(0.5f, 0.5f);
-                ws.pivot = new Vector2(0.5f, 0.5f);
-                ws.anchoredPosition = new Vector2(0f, -8f);
-                ws.sizeDelta = new Vector2(Mathf.Max(1f, size.x - 16f), Mathf.Max(1f, size.y - 40f));
+                _workspace.anchorMin = _workspace.anchorMax = new Vector2(0.5f, 0.5f);
+                _workspace.pivot = new Vector2(0.5f, 0.5f);
+                _workspace.anchoredPosition = new Vector2(0f, -8f);
+                _workspace.sizeDelta = new Vector2(Mathf.Max(1f, size.x - 16f), Mathf.Max(1f, size.y - 40f));
             }
             _viewport = CompanionUi.FindDeep(_content, "Viewport") as RectTransform;
             if (_viewport != null && _viewport.GetComponent<RectMask2D>() == null)
@@ -153,7 +163,9 @@ namespace Quasimorph.Companion
                 rm.softness = Vector2Int.zero;
             }
             CompanionUi.HideDeep(_content, "CrossButton");
-            CompanionUi.HideDeep(_content, "SignalLost");
+            var signalLost = CompanionUi.FindDeep(_content, "SignalLost");
+            _signalLost = signalLost != null ? signalLost.gameObject : null;
+            if (_signalLost != null) _signalLost.SetActive(false);
             CompanionUi.HideDeep(_content, "MapNavigationButtons");
             CompanionUi.HideDeep(_content, "CellUnderCursorLabel");
             _minimap = _content.GetComponentInChildren<Minimap>(true);
@@ -186,11 +198,17 @@ namespace Quasimorph.Companion
         {
             var map = ctx.Get<MapGrid>();
             var fog = ctx.Get<FogOfWar>();
-            if (map == null || fog == null || fog.MapTexture == null) return;
+            var loc = ctx.Get<LocationMetadata>();
+            // Same three checks as the game's MinimapScreen.OnEnable: the signal is lost when the
+            // location metadata is missing or none of its scan channels (monsters/items/exit) work.
+            bool signalLost = loc == null
+                || (!loc.ScanMonsters && !loc.ScanItems && !loc.ScanExit)
+                || map == null || fog == null || fog.MapTexture == null;
+            SetSignalLost(signalLost);
+            if (signalLost) return;
             try
             {
-                var loc = ctx.Get<LocationMetadata>();
-                fog.RefreshMinimap(loc != null && loc.ScanMonsters, loc != null && loc.ScanItems, loc != null && loc.ScanExit);
+                fog.RefreshMinimap(loc.ScanMonsters, loc.ScanItems, loc.ScanExit);
             }
             catch { }
             _raw.texture = fog.MapTexture;
@@ -246,6 +264,12 @@ namespace Quasimorph.Companion
                 catch { }
                 _stageName.text = locName;
             }
+        }
+
+        void SetSignalLost(bool lost)
+        {
+            if (_signalLost != null && _signalLost.activeSelf != lost) _signalLost.SetActive(lost);
+            if (_workspace != null && _workspace.gameObject.activeSelf != !lost) _workspace.gameObject.SetActive(!lost);
         }
 
         public void Deactivate() { }

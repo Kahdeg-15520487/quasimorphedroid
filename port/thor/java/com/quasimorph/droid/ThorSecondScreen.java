@@ -1,6 +1,7 @@
 package com.quasimorph.droid;
 
 import android.app.Activity;
+import android.app.Application;
 import android.app.Presentation;
 import android.content.Context;
 import android.graphics.Bitmap;
@@ -39,9 +40,12 @@ public final class ThorSecondScreen {
     private static Handler mainHandler;
     private static boolean enabled;
     private static volatile int secondaryCount;
-    private static Presentation presentation;
-    private static CompanionView view;
+    private static volatile Presentation presentation;
+    private static volatile CompanionView view;
     private static boolean listenerRegistered;
+    private static boolean lifecycleRegistered;
+    private static volatile boolean activityStopped;
+    private static boolean showFailureLogged;
     private static long lastShowErrorAt;
     private static volatile boolean tapQueued;
 
@@ -50,6 +54,7 @@ public final class ThorSecondScreen {
     public static void init(final Activity a) {
         if (a == null) return;
         activity = a;
+        activityStopped = false;
         if (mainHandler == null) mainHandler = new Handler(Looper.getMainLooper());
         a.runOnUiThread(new Runnable() {
             @Override public void run() {
@@ -64,6 +69,36 @@ public final class ThorSecondScreen {
                             @Override public void onDisplayChanged(int displayId) { postResync(); }
                         }, mainHandler);
                     }
+                    if (!lifecycleRegistered && a.getApplication() != null) {
+                        try {
+                            a.getApplication().registerActivityLifecycleCallbacks(new Application.ActivityLifecycleCallbacks() {
+                                @Override public void onActivityCreated(Activity act, Bundle savedInstanceState) {}
+                                @Override public void onActivityStarted(Activity act) {
+                                    if (act == activity) {
+                                        activityStopped = false;
+                                        lastShowErrorAt = 0;
+                                        postResync();
+                                    }
+                                }
+                                @Override public void onActivityResumed(Activity act) {}
+                                @Override public void onActivityPaused(Activity act) {}
+                                @Override public void onActivityStopped(Activity act) {
+                                    if (act == activity) {
+                                        activityStopped = true;
+                                        dismissPresentation();
+                                    }
+                                }
+                                @Override public void onActivitySaveInstanceState(Activity act, Bundle outState) {}
+                                @Override public void onActivityDestroyed(Activity act) {
+                                    if (act == activity) {
+                                        activityStopped = true;
+                                        dismissPresentation();
+                                    }
+                                }
+                            });
+                            lifecycleRegistered = true;
+                        } catch (Throwable t) { Log.w(TAG, "lifecycle register failed", t); }
+                    }
                     resyncOnUiThread();
                 } catch (Throwable t) { Log.w(TAG, "init failed", t); }
             }
@@ -72,6 +107,19 @@ public final class ThorSecondScreen {
 
     public static int getSecondaryDisplayCount() {
         return secondaryCount;
+    }
+
+    /** True while the companion Presentation is open on the secondary display. */
+    public static boolean isShown() {
+        Presentation p = presentation;
+        CompanionView v = view;
+        if (p == null || v == null) return false;
+        try { return p.isShowing(); } catch (Throwable t) { return false; }
+    }
+
+    /** True while the game activity is stopped (backgrounded); the Presentation is dismissed then. */
+    public static boolean isStopped() {
+        return activityStopped;
     }
 
     /** Called by the Unity host to poll screen taps (false when none). */
@@ -119,20 +167,39 @@ public final class ThorSecondScreen {
         });
     }
 
+    private static int activityDisplayId() {
+        Activity a = activity;
+        if (a == null) return -1;
+        try {
+            Display d = a.getDisplay();
+            if (d != null) return d.getDisplayId();
+        } catch (Throwable ignored) {}
+        try {
+            Display d = a.getWindowManager().getDefaultDisplay();
+            if (d != null) return d.getDisplayId();
+        } catch (Throwable ignored) {}
+        return -1;
+    }
+
     private static Display pickSecondary() {
         if (displayManager == null) return null;
+        int ownDisplay = activityDisplayId();
         Display[] lists;
         try { lists = displayManager.getDisplays(DisplayManager.DISPLAY_CATEGORY_PRESENTATION); }
         catch (Throwable t) { lists = null; }
         if (lists != null) {
-            for (Display d : lists)
-                if (d != null && d.getDisplayId() != Display.DEFAULT_DISPLAY) return d;
+            for (Display d : lists) {
+                if (d == null || d.getDisplayId() == Display.DEFAULT_DISPLAY) continue;
+                if (d.getDisplayId() == ownDisplay) continue;   // never cover the game's own activity
+                return d;
+            }
         }
         try { lists = displayManager.getDisplays(); }
         catch (Throwable t) { return null; }
         if (lists == null) return null;
         for (Display d : lists) {
             if (d == null || d.getDisplayId() == Display.DEFAULT_DISPLAY) continue;
+            if (d.getDisplayId() == ownDisplay) continue;
             if (d.getFlags() == Display.FLAG_PRIVATE) continue;
             return d;
         }
@@ -141,17 +208,19 @@ public final class ThorSecondScreen {
 
     private static void resyncOnUiThread() {
         Display d = pickSecondary();
+        int ownDisplay = activityDisplayId();
         int count = 0;
         try {
             if (displayManager != null) {
                 Display[] all = displayManager.getDisplays();
                 if (all != null)
                     for (Display x : all)
-                        if (x != null && x.getDisplayId() != Display.DEFAULT_DISPLAY) count++;
+                        if (x != null && x.getDisplayId() != Display.DEFAULT_DISPLAY
+                                && x.getDisplayId() != ownDisplay) count++;
             }
         } catch (Throwable t) { count = d == null ? 0 : 1; }
         secondaryCount = count;
-        if (!enabled || activity == null || d == null) {
+        if (activityStopped || !enabled || activity == null || d == null) {
             dismissPresentation();
             return;
         }
@@ -171,12 +240,16 @@ public final class ThorSecondScreen {
             });
             p.show();
             presentation = p;
+            showFailureLogged = false;
             Log.i(TAG, "companion shown on display " + d.getDisplayId() + " (" + count + " secondary)");
         } catch (Throwable t) {
             lastShowErrorAt = now;
             presentation = null;
             view = null;
-            Log.w(TAG, "show failed: " + t, t);
+            if (!showFailureLogged) {
+                showFailureLogged = true;
+                Log.w(TAG, "show failed: " + t, t);
+            }
         }
     }
 
