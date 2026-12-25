@@ -16,9 +16,9 @@ or local tools bundle is required — only Docker.
 ## Build the image (maintainer machine)
 
 ```bash
-./port/build_docker_image.sh quasimorph-datapack:local
+./port/build_docker_image.sh quasimorph-datapacker:local
 # optional private registry tag:
-# ./port/build_docker_image.sh ghcr.io/Kahdeg-15520487/quasimorph-datapack:latest
+# ./port/build_docker_image.sh ghcr.io/Kahdeg-15520487/quasimorph-datapacker:latest
 ```
 
 `build_docker_image.sh` publishes the self-contained Linux patcher, runs
@@ -33,7 +33,7 @@ Linux / WSL / Steam Deck:
 docker run --rm --user "$(id -u):$(id -g)" \
   -v "/path/to/steamapps/common/Quasimorph:/game:ro" \
   -v "$PWD:/out" \
-  quasimorph-datapack:local
+  quasimorph-datapacker:local
 # -> ./Quasimorph-data.zip
 ```
 
@@ -43,7 +43,7 @@ Windows Docker Desktop (PowerShell; no `--user` needed):
 docker run --rm `
   -v "C:\Program Files (x86)\Steam\steamapps\common\Quasimorph:/game:ro" `
   -v "${PWD}:/out" `
-  quasimorph-datapack:local
+  quasimorph-datapacker:local
 # -> .\Quasimorph-data.zip
 ```
 
@@ -77,5 +77,7 @@ never modified.
 with the host-produced pack, all converted entries were byte-identical by size/CRC; only the
 timestamped `assets/GameData.zip` archive differed (same size).
 
-The GHCR image is not pushed yet; pushing requires a token with `write:packages` (the current `gh`
-token only has `repo`, `workflow`, `read:org`).
+The GitHub Actions publish workflow (`.github/workflows/publish.yml`) builds and pushes
+`ghcr.io/kahdeg-15520487/quasimorph-datapacker:latest` and creates the signed thin-APK GitHub
+Release. It reads the static prerequisite bundles from the `build-support` release; refresh that
+release whenever the pinned runtime/shim changes.

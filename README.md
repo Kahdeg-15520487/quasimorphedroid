@@ -93,7 +93,7 @@ PC — no Python/.NET/HLSLcc/WSL install):
 docker run --rm --user "$(id -u):$(id -g)" \
   -v "/path/to/steamapps/common/Quasimorph:/game:ro" \
   -v "$PWD:/out" \
-  quasimorph-datapack:local
+  quasimorph-datapacker:local
 # -> ./Quasimorph-data.zip
 ```
 

@@ -2,12 +2,12 @@
 # Build the single self-contained OBB data-pack Docker image.
 #
 #   port/build_docker_image.sh [TAG]
-#   TAG=ghcr.io/Kahdeg-15520487/quasimorph-datapack:latest port/build_docker_image.sh
+#   TAG=ghcr.io/kahdeg-15520487/quasimorph-datapacker:latest port/build_docker_image.sh
 #
 # The image contains only converter tooling/static support and Python dependencies; no game data.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-TAG=${1:-${TAG:-quasimorph-datapack:local}}
+TAG=${1:-${TAG:-quasimorph-datapacker:local}}
 PY=${PY:-$HOME/miniconda3/bin/python}
 DOTNET=${DOTNET:-$HOME/.dotnet/dotnet}
 [ -x "$DOTNET" ] || DOTNET=$(command -v dotnet || true)
