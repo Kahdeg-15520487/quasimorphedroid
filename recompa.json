@@ -6,6 +6,7 @@
   "game": "Quasimorph",
   "original_platform": "pc",
   "type": "recomp",
+  "license": "Apache-2.0",
   "description": "Native Android port of Quasimorph for arm64 devices. Uses your own Windows Steam copy through the PC data-pack tools; Steam login and game ownership are required.",
   "genres": [
     "rpg",

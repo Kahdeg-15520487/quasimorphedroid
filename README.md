@@ -165,3 +165,14 @@ Android 8+), targetSdk 33, arm64-v8a only.
   Listing the port still needs the public GitHub repository, a public GHCR data-pack image and the
   GitHub topic `recompa`.
 - See `port/DATAPACK.md` for the OBB bundle layout, import contract and emulator verification notes.
+
+## License
+
+The original QuasimorphDroid port code and documentation are licensed under the **Apache License
+2.0** (`SPDX-License-Identifier: Apache-2.0`). See [`LICENSE`](LICENSE) and [`NOTICE`](NOTICE).
+
+The repository also contains or fetches third-party/Unity material that is **not** covered by
+Apache-2.0: Unity Android player files under `port/vendor/unity`, QRCoder (MIT) under
+`port/shim/Qr`, and build-time libraries such as HarmonyX/0Harmony, MonoMod, Unity Mono/LLVM and
+Python packages. Those remain under their own licenses. Quasimorph game code, assets and data are
+not distributed here.

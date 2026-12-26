@@ -1,0 +1,22 @@
+QuasimorphDroid Android port
+Copyright 2026 Kahdeg-15520487
+
+The original source code and documentation in this repository are licensed under the
+Apache License, Version 2.0 (see LICENSE).
+
+The following material is NOT licensed under the Apache License, Version 2.0:
+
+- port/vendor/unity/* contains Unity Android player support files (classes.jar,
+  UnityPlayerActivity.java and resource stubs). These are part of Unity's Android player
+  support and are governed by Unity's applicable license terms, not by Apache-2.0.
+- port/shim/Qr/* contains QR code generator files from QRCoder, Copyright (c) 2014-2022
+  Raffael Herrmann, licensed under the MIT License. See port/shim/Qr/NOTICE.txt.
+- Build scripts fetch or build third-party components under their own licenses, including
+  HarmonyX / 0Harmony, MonoMod, Unity Mono and class libraries, LLVM, and Python packages.
+  Their upstream license files and notices apply; they are not relicensed here.
+- Quasimorph game code, assemblies, assets and data are not included in this repository.
+  Use of a Quasimorph installation is governed by its own terms; players must supply their
+  own Steam copy.
+
+The published thin APK and data-pack Docker image contain the above third-party runtime
+and tooling components under their respective licenses.
