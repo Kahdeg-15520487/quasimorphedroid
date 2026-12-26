@@ -227,14 +227,14 @@ validation:
 Repository-side metadata is ready:
 
 - `recompa.json` at the repository root (Steam PC files, dual-screen flag, APK asset pattern).
-- Every `thin-*` release includes `recompa.json` and the player-facing
-  `Quasimorph-datapack-tools.zip` alongside the APK.
+- Every `thin-*` release includes `recompa.json` alongside the APK.
+- Players use the public GHCR data-pack image (Docker Desktop, one `docker run` command) — no
+  tools bundle or Python/.NET install on their side.
 
 Owner actions still needed before public listing:
 
 - Make the GitHub repository public and add the `recompa` topic.
-- Make the GHCR data-pack image public if Docker is advertised as a route; otherwise players use
-  the tools bundle attached to the release.
+- Make the GHCR data-pack image public (`ghcr.io/kahdeg-15520487/quasimorph-datapacker:latest`).
 - Confirm the CI keystore is the permanent release key and back it up; Recompa pins the first
   signer.
 - Verify on real AYN Thor / arm64 hardware (the emulator is x86_64 translation) and confirm
@@ -262,6 +262,6 @@ For `recompa.json`, the player's input is exactly the two folders this script co
 }]
 ```
 
-With Option B the player needs a PC for `makepack.sh`, so `manual: true` instructions should link
-to the tools bundle and explain the conversion. Do not ship the script's converted output or the
-tools bundle's build trees in the repository.
+With Option B the player needs Docker Desktop and runs the one-line `docker run` command against
+the public converter image; `manual: true` instructions explain the conversion. Do not ship the
+converted output or build trees in the repository.

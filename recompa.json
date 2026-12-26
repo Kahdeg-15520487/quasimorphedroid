@@ -7,7 +7,10 @@
   "original_platform": "pc",
   "type": "recomp",
   "description": "Native Android port of Quasimorph for arm64 devices. Uses your own Windows Steam copy through the PC data-pack tools; Steam login and game ownership are required.",
-  "genres": ["rpg", "strategy"],
+  "genres": [
+    "rpg",
+    "strategy"
+  ],
   "dual_screen": true,
   "asset_pattern": "(?i)^Quasimorph-thin-arm64\\.apk$",
   "steam": {
@@ -20,15 +23,23 @@
       "label": "Quasimorph game files from Steam (Windows)",
       "accepted": [],
       "manual": true,
-      "delivery": { "mode": "in_app_picker" },
+      "delivery": {
+        "mode": "in_app_picker"
+      },
       "pc_files": {
         "build": "windows",
-        "include": ["Quasimorph_Data/**", "GameData/**"],
-        "required": ["Quasimorph_Data", "GameData"],
+        "include": [
+          "Quasimorph_Data/**",
+          "GameData/**"
+        ],
+        "required": [
+          "Quasimorph_Data",
+          "GameData"
+        ],
         "root_marker": "Quasimorph_Data/Managed/Assembly-CSharp.dll",
         "as": "zip"
       },
-      "instructions_md": "You need your own Windows Steam copy of Quasimorph. Download `Quasimorph-datapack-tools.zip` from the same release page as the APK.\n\nOn a Linux x86-64 PC (or WSL):\n1. Extract `Quasimorph-datapack-tools.zip`.\n2. Install Python 3 packages: `python3 -m pip install UnityPy==1.25.4 lz4==4.4.5 astc_encoder_py==0.1.12 pillow==12.3.0 texture2ddecoder==1.0.6`, and the .NET 10 runtime.\n3. From the extracted folder run `./port/makepack.sh --game \"/path/to/steamapps/common/Quasimorph\"`.\n4. Copy the generated `dist/Quasimorph-data.zip` to your Android device.\n5. Open Quasimorph, choose **Import Quasimorph-data.zip**, select the file, then press **Play**.\n\nThe app requires Steam login and ownership of Quasimorph. Never use copies or files from others."
+      "instructions_md": "You need your own Windows Steam copy of Quasimorph and Docker Desktop.\n\nRun this one command (replace the two paths; the first is your Quasimorph install folder, the second is where the pack should be written):\n```\ndocker run --rm -v \"<path to steamapps/common/Quasimorph>:/game:ro\" -v \"<output folder>:/out\" ghcr.io/kahdeg-15520487/quasimorph-datapacker:latest\n```\nThe image pulls the converter and writes `Quasimorph-data.zip` into the output folder.\n\nCopy `Quasimorph-data.zip` to your Android device. Open Quasimorph, choose **Import Quasimorph-data.zip**, select the file, then press **Play**.\n\nThe app requires Steam login and ownership of Quasimorph. Never use copies or files from others."
     }
   ]
 }

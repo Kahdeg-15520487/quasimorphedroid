@@ -91,9 +91,9 @@ cp -p "$ROOT/build/hlslcc/pmhlslcc" "$STAGE/build/hlslcc/"
 cat > "$STAGE/README.txt" <<'EOF'
 Quasimorph data-pack tools (PC side)
 ====================================
-This bundle is attached to every Quasimorph thin-APK GitHub release. It only contains converter
-code and static Unity/toolchain files. It does not contain Quasimorph game data. Use it with your
-own Windows Steam installation of Quasimorph.
+This internal build-support bundle is used to build the player-facing data-pack Docker image and
+is kept in the build-support pre-release; players do not download it. It only contains converter
+code and static Unity/toolchain files, no Quasimorph game data.
 
 Requirements on the PC:
   - Linux x86-64, or WSL on Windows (the bundled pmhlslcc and patcher helpers are Linux binaries)

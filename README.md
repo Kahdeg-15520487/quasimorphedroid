@@ -86,20 +86,21 @@ Use your real release key/CI secrets for public builds; never commit `keys/`.
 
 ## Easiest PC flow: one Docker image
 
-The CI also builds and pushes the single data-pack Docker image to GHCR. When that package is
-public, it is the lowest-requirement PC route (Docker only — no Python/.NET/HLSLcc/WSL install):
+Players need only the **thin APK** and the **data-pack Docker image**. The CI builds and pushes the
+image to GHCR on every publish. With Docker Desktop installed, one command converts the player's
+Steam copy:
 
 ```bash
-docker run --rm --user "$(id -u):$(id -g)" \
-  -v "/path/to/steamapps/common/Quasimorph:/game:ro" \
-  -v "$PWD:/out" \
-  quasimorph-datapacker:local
-# -> ./Quasimorph-data.zip
+docker run --rm \
+  -v "<path to steamapps/common/Quasimorph>:/game:ro" \
+  -v "<output folder>:/out" \
+  ghcr.io/kahdeg-15520487/quasimorph-datapacker:latest
+# -> <output folder>/Quasimorph-data.zip
 ```
 
-Build it from this repo with `./port/build_docker_image.sh`; see
-[`port/DOCKER.md`](port/DOCKER.md). The image contains converter code and static support only, no
-game data. Mount the Quasimorph install folder (containing `Quasimorph_Data/` and `GameData/`).
+The image contains converter code and static support only, no game data. Mount the Quasimorph
+install folder (containing `Quasimorph_Data/` and `GameData/`). Copy `Quasimorph-data.zip` to the
+device and import it in the app. See [`port/DOCKER.md`](port/DOCKER.md) for building it locally.
 
 ## Create the data pack (PC side)
 
@@ -122,21 +123,12 @@ Stages are cached under `build/datapack-state/`; repeat runs skip completed work
 repacks the existing `build/android64m` tree (~8 s). `--force` redoes all conversion stages.
 See [`port/DATAPACK.md`](port/DATAPACK.md) for the full format and options.
 
-### Player tool bundle
+### Build-support tool bundle (CI / Docker image only)
 
-`./port/make-datapack-tools.sh` builds `dist/Quasimorph-datapack-tools.zip` (~40 MB) containing the
-Python converter and static support files (`player64`, `unityjit-linux` class libraries, 0Harmony,
-Linux x86-64 `pmhlslcc`, patcher, prebuilt shim), with **no game data and no mods**.
-
-Every published `thin-*` release attaches this zip next to the APK (together with `recompa.json`),
-so players do not need a separate build-support download. On a Linux x86-64 PC or WSL they extract
-the zip, install the Python packages listed in its `README.txt` plus the .NET 10 runtime, and run:
-
-```bash
-./port/makepack.sh --game "/path/to/steamapps/common/Quasimorph"
-```
-
-Then copy `dist/Quasimorph-data.zip` to the Android device and import it in Quasimorph.
+`./port/make-datapack-tools.sh` builds `dist/Quasimorph-datapack-tools.zip` (~40 MB) for the CI and
+the data-pack Docker build (`build-support` pre-release), with **no game data and no mods**. It is
+internal build support; players do not download it or install Python/.NET. The player-facing route
+is the single Docker image above.
 
 ## Install and import on Android
 
@@ -169,7 +161,7 @@ Android 8+), targetSdk 33, arm64-v8a only.
 - Data packs and tool bundles must match the app build; mismatched combinations are rejected at
   import and boot.
 - No Quasimorph files, saves, tokens or keystores are in this repository.
-- Recompa metadata is in [`recompa.json`](recompa.json) and is attached to every `thin-*` release
-  together with `Quasimorph-datapack-tools.zip`. Listing the port still needs the public GitHub
-  repository + package and the GitHub topic `recompa`.
+- Recompa metadata is in [`recompa.json`](recompa.json) and is attached to every `thin-*` release.
+  Listing the port still needs the public GitHub repository, a public GHCR data-pack image and the
+  GitHub topic `recompa`.
 - See `port/DATAPACK.md` for the OBB bundle layout, import contract and emulator verification notes.
