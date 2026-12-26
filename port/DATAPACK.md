@@ -228,7 +228,7 @@ Repository-side metadata is ready:
 
 - `recompa.json` at the repository root (Steam PC files, dual-screen flag, APK asset pattern,
   Apache-2.0 license).
-- Every `thin-*` release includes `recompa.json` alongside the APK.
+- Each release includes `recompa.json` alongside the APK. The title and matching converter tag use the APK build time in UTC (`YYYY.MM.DD-HHmm`).
 - Players use the public GHCR data-pack image (Docker Desktop, one `docker run` command) — no
   tools bundle or Python/.NET install on their side.
 
