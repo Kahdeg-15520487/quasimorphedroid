@@ -130,6 +130,7 @@ sed -i 's/parent="Theme.AppCompat.Light.NoActionBar"/parent="android:Theme.Holo.
 cp "$ROOT/port/vendor/unity/UnityPlayerActivity.java" "$STAGE/src/com/unity3d/player/"
 cp "$ROOT/port/thor/java/com/quasimorph/droid/ThorSecondScreen.java" "$STAGE/src/com/quasimorph/droid/"
 cp "$ROOT/port/android/java/com/quasimorph/droid/LauncherActivity.java" "$STAGE/src/com/quasimorph/droid/"
+cp "$ROOT/port/android/java/com/quasimorph/droid/DroidApplication.java" "$STAGE/src/com/quasimorph/droid/"
 cp "$ROOT/port/vendor/unity/classes.jar" "$STAGE/unity-classes.jar"
 
 printf '%s' "$GUID" > "$STAGE/assets/unity_obb_guid"

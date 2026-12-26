@@ -70,6 +70,12 @@ public class LauncherActivity extends Activity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // The launcher intent still targets this activity. If Unity is already running
+        // behind it, hand the task straight back to the game instead of showing the import screen.
+        if (DroidApplication.isGameActivityAlive()) {
+            finish();
+            return;
+        }
         buildUi();
         integrityOk = verifyInstallIdentity();
         if (!integrityOk) showIntegrityFailure();
@@ -667,6 +673,12 @@ public class LauncherActivity extends Activity {
         return new String(out);
     }
 
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (DroidApplication.isGameActivityAlive()) finish();
+    }
+
     private void play() {
         if (importing || verifying || !integrityOk) return;
         if (!verifyInstallIdentity()) {
@@ -694,6 +706,7 @@ public class LauncherActivity extends Activity {
                             if (!integrityOk) return;
                             try {
                                 startActivity(new Intent(LauncherActivity.this, UnityPlayerActivity.class));
+                                finish();
                             } catch (Throwable t) {
                                 refreshState();
                                 showFailure("Could not start the game: " + describeFailure(t));

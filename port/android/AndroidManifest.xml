@@ -12,6 +12,7 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <application
+        android:name="com.quasimorph.droid.DroidApplication"
         android:label="Quasimorph"
         android:icon="@mipmap/app_icon"
         android:banner="@drawable/app_banner"
@@ -26,7 +27,7 @@
             android:name="com.quasimorph.droid.LauncherActivity"
             android:theme="@android:style/Theme.Material.NoActionBar"
             android:screenOrientation="landscape"
-            android:launchMode="singleTask"
+            android:launchMode="singleTop"
             android:configChanges="mcc|mnc|locale|layoutDirection|fontScale|screenLayout|density|uiMode|keyboard|keyboardHidden|navigation|orientation|screenSize|smallestScreenSize"
             android:exported="true">
             <intent-filter>
