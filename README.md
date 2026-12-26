@@ -86,8 +86,8 @@ Use your real release key/CI secrets for public builds; never commit `keys/`.
 
 ## Easiest PC flow: one Docker image
 
-For players, the lowest-requirement route is the single data-pack Docker image (Docker only on the
-PC — no Python/.NET/HLSLcc/WSL install):
+The CI also builds and pushes the single data-pack Docker image to GHCR. When that package is
+public, it is the lowest-requirement PC route (Docker only — no Python/.NET/HLSLcc/WSL install):
 
 ```bash
 docker run --rm --user "$(id -u):$(id -g)" \
@@ -126,9 +126,17 @@ See [`port/DATAPACK.md`](port/DATAPACK.md) for the full format and options.
 
 `./port/make-datapack-tools.sh` builds `dist/Quasimorph-datapack-tools.zip` (~40 MB) containing the
 Python converter and static support files (`player64`, `unityjit-linux` class libraries, 0Harmony,
-Linux x86-64 `pmhlslcc`, patcher, prebuilt shim), with **no game data and no mods**. Players extract
-it on their PC and run `./port/makepack.sh --game ...`; static prerequisites must first exist in
-`build/` on the machine that makes the bundle.
+Linux x86-64 `pmhlslcc`, patcher, prebuilt shim), with **no game data and no mods**.
+
+Every published `thin-*` release attaches this zip next to the APK (together with `recompa.json`),
+so players do not need a separate build-support download. On a Linux x86-64 PC or WSL they extract
+the zip, install the Python packages listed in its `README.txt` plus the .NET 10 runtime, and run:
+
+```bash
+./port/makepack.sh --game "/path/to/steamapps/common/Quasimorph"
+```
+
+Then copy `dist/Quasimorph-data.zip` to the Android device and import it in Quasimorph.
 
 ## Install and import on Android
 
@@ -161,6 +169,7 @@ Android 8+), targetSdk 33, arm64-v8a only.
 - Data packs and tool bundles must match the app build; mismatched combinations are rejected at
   import and boot.
 - No Quasimorph files, saves, tokens or keystores are in this repository.
-- The thin APK is not listed on Recompa yet. A future `recompa.json` will use the Steam PC file
-  requirements in `port/DATAPACK.md`.
+- Recompa metadata is in [`recompa.json`](recompa.json) and is attached to every `thin-*` release
+  together with `Quasimorph-datapack-tools.zip`. Listing the port still needs the public GitHub
+  repository + package and the GitHub topic `recompa`.
 - See `port/DATAPACK.md` for the OBB bundle layout, import contract and emulator verification notes.

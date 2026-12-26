@@ -91,20 +91,23 @@ cp -p "$ROOT/build/hlslcc/pmhlslcc" "$STAGE/build/hlslcc/"
 cat > "$STAGE/README.txt" <<'EOF'
 Quasimorph data-pack tools (PC side)
 ====================================
-This bundle only contains converter code and static Unity/toolchain files. It does not contain
-Quasimorph game data. Use it with your own Windows Steam installation of Quasimorph.
+This bundle is attached to every Quasimorph thin-APK GitHub release. It only contains converter
+code and static Unity/toolchain files. It does not contain Quasimorph game data. Use it with your
+own Windows Steam installation of Quasimorph.
 
 Requirements on the PC:
+  - Linux x86-64, or WSL on Windows (the bundled pmhlslcc and patcher helpers are Linux binaries)
   - Python 3 with: UnityPy==1.25.4 lz4==4.4.5 astc_encoder_py==0.1.12 pillow==12.3.0 texture2ddecoder==1.0.6
-  - .NET runtime matching port/patch (net10.0) for the managed patcher
-  - Linux x86-64 for the bundled pmhlslcc binary (macOS/Windows helpers are not built yet)
+  - .NET 10 runtime for the managed patcher
 
-Run:
+Run from the extracted Quasimorph-datapack-tools folder:
   python3 -m pip install UnityPy==1.25.4 lz4==4.4.5 astc_encoder_py==0.1.12 pillow==12.3.0 texture2ddecoder==1.0.6
   ./port/makepack.sh --game "/path/to/steamapps/common/Quasimorph"
 
 Output: dist/Quasimorph-data.zip (an import bundle containing Quasimorph-data.obb + manifest.json).
-Keep the bundle private: it is derived from your own Steam copy. Do not upload it.
+Copy that zip to your Android device, open Quasimorph, choose Import Quasimorph-data.zip, then Play.
+Keep the output private: it is derived from your own Steam copy. Do not upload it.
+Steam login and game ownership are required.
 EOF
 
 mkdir -p "$(dirname "$OUT")"

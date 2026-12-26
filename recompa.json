@@ -1,0 +1,34 @@
+{
+  "$schema": "https://recompa.app/schema/recompa.json",
+  "format": 1,
+  "kind": "port",
+  "name": "Quasimorph",
+  "game": "Quasimorph",
+  "original_platform": "pc",
+  "type": "recomp",
+  "description": "Native Android port of Quasimorph for arm64 devices. Uses your own Windows Steam copy through the PC data-pack tools; Steam login and game ownership are required.",
+  "genres": ["rpg", "strategy"],
+  "dual_screen": true,
+  "asset_pattern": "(?i)^Quasimorph-thin-arm64\\.apk$",
+  "steam": {
+    "appid": 2059170,
+    "installdir": "Quasimorph"
+  },
+  "assets": [
+    {
+      "id": "game",
+      "label": "Quasimorph game files from Steam (Windows)",
+      "accepted": [],
+      "manual": true,
+      "delivery": { "mode": "in_app_picker" },
+      "pc_files": {
+        "build": "windows",
+        "include": ["Quasimorph_Data/**", "GameData/**"],
+        "required": ["Quasimorph_Data", "GameData"],
+        "root_marker": "Quasimorph_Data/Managed/Assembly-CSharp.dll",
+        "as": "zip"
+      },
+      "instructions_md": "You need your own Windows Steam copy of Quasimorph. Download `Quasimorph-datapack-tools.zip` from the same release page as the APK.\n\nOn a Linux x86-64 PC (or WSL):\n1. Extract `Quasimorph-datapack-tools.zip`.\n2. Install Python 3 packages: `python3 -m pip install UnityPy==1.25.4 lz4==4.4.5 astc_encoder_py==0.1.12 pillow==12.3.0 texture2ddecoder==1.0.6`, and the .NET 10 runtime.\n3. From the extracted folder run `./port/makepack.sh --game \"/path/to/steamapps/common/Quasimorph\"`.\n4. Copy the generated `dist/Quasimorph-data.zip` to your Android device.\n5. Open Quasimorph, choose **Import Quasimorph-data.zip**, select the file, then press **Play**.\n\nThe app requires Steam login and ownership of Quasimorph. Never use copies or files from others."
+    }
+  ]
+}

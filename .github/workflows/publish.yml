@@ -99,11 +99,19 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/qm-thin-support"
+          mkdir -p "$RUNNER_TEMP/qm-thin-support" "$RUNNER_TEMP/qm-tools" dist
           gh release download build-support \
             --pattern quasimorph-thin-build-support.tar.gz \
             --dir "$RUNNER_TEMP/qm-thin-support"
           tar -xzf "$RUNNER_TEMP/qm-thin-support/quasimorph-thin-build-support.tar.gz" -C .
+          # Player-facing PC conversion bundle; bundled into the same release as the APK.
+          gh release download build-support \
+            --pattern Quasimorph-datapack-tools.zip \
+            --dir "$RUNNER_TEMP/qm-tools"
+          cp "$RUNNER_TEMP/qm-tools/Quasimorph-datapack-tools.zip" dist/Quasimorph-datapack-tools.zip
+
+      - name: Validate Recompa metadata
+        run: python3 -m json.tool recompa.json >/dev/null
 
       - name: Prepare signing key
         env:
@@ -142,11 +150,16 @@ jobs:
             tag="thin-${GITHUB_RUN_NUMBER}"
           fi
           echo "Release tag: $tag"
-          files=(dist/Quasimorph-thin-arm64.apk dist/Quasimorph-thin-arm64.apk.version)
+          files=(dist/Quasimorph-thin-arm64.apk dist/Quasimorph-thin-arm64.apk.version recompa.json dist/Quasimorph-datapack-tools.zip)
           if [ -f dist/Quasimorph-thin-arm64.apk.idsig ]; then
             files+=(dist/Quasimorph-thin-arm64.apk.idsig)
           fi
-          notes="Built by GitHub Actions from ${GITHUB_SHA}. The APK contains no game data. Create Quasimorph-data.zip with ghcr.io/kahdeg-15520487/quasimorph-datapacker:latest and import it in the launcher. Steam login and Quasimorph ownership are required."
+          notes=$(printf '%s\n' \
+            "Built by GitHub Actions from ${GITHUB_SHA}. The APK contains no game data." \
+            "" \
+            "PC data pack: download Quasimorph-datapack-tools.zip from this release and extract it on a Linux x86-64 PC (or WSL). Install the Python packages and .NET 10 runtime listed in the bundle README, then run ./port/makepack.sh --game \"/path/to/steamapps/common/Quasimorph\". Copy dist/Quasimorph-data.zip to the device and import it in Quasimorph." \
+            "" \
+            "Steam login and Quasimorph ownership are required. recompa.json is included for the Recompa catalog.")
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release upload "$tag" "${files[@]}" --clobber
           elif git ls-remote --exit-code --tags origin "refs/tags/${tag}" >/dev/null 2>&1; then
