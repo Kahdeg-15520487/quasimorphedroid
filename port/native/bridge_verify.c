@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 /* ------------------------------------------------------------------ SHA-256 */
 
@@ -189,8 +190,7 @@ static int g_qsm_managed_ok = 0;
 static int g_qsm_ownership_ok = 0;
 static uint8_t g_qsm_session_hash[32];
 
-static uint32_t mix_anchor_response(uint32_t nonce, const uint8_t shim[32],
-                                    const uint8_t harmony[32], const uint8_t zstd[32])
+static uint32_t mix_anchor_response(uint32_t nonce, const uint8_t shim[32])
 {
     uint8_t hdr[8];
     put_le32(hdr, nonce);
@@ -199,8 +199,6 @@ static uint32_t mix_anchor_response(uint32_t nonce, const uint8_t shim[32],
     sha256_init(&ctx);
     sha256_update(&ctx, hdr, sizeof hdr);
     sha256_update(&ctx, shim, 32);
-    sha256_update(&ctx, harmony, 32);
-    sha256_update(&ctx, zstd, 32);
     uint8_t digest[32];
     sha256_final(&ctx, digest);
     uint32_t r = get_le32(digest) ^ get_le32(digest + 16);
@@ -223,6 +221,62 @@ static uint32_t mix_session_response(uint32_t nonce, const uint8_t session[32], 
     uint32_t r = get_le32(digest) ^ get_le32(digest + 20);
     wipe_bytes(digest, sizeof digest);
     return r == 0u ? 1u : r;
+}
+
+static int copy_runtime_file(const char *src, const char *dst)
+{
+    FILE *in = fopen(src, "rb");
+    if (!in) return 0;
+    char tmp[PATH_MAX];
+    int n = snprintf(tmp, sizeof tmp, "%s.tmp", dst);
+    if (n <= 0 || (size_t)n >= sizeof tmp) { fclose(in); return 0; }
+    FILE *out = fopen(tmp, "wb");
+    if (!out) { fclose(in); return 0; }
+    char buf[65536];
+    size_t got;
+    int ok = 1;
+    while ((got = fread(buf, 1, sizeof buf, in)) > 0) {
+        if (fwrite(buf, 1, got, out) != got) { ok = 0; break; }
+    }
+    if (ferror(in)) ok = 0;
+    if (fflush(out) != 0) ok = 0;
+    if (fclose(out) != 0) ok = 0;
+    fclose(in);
+    if (!ok) { unlink(tmp); return 0; }
+    chmod(tmp, 0644);
+    if (rename(tmp, dst) != 0) { unlink(tmp); return 0; }
+    return 1;
+}
+
+/* The APK carries the port-owned runtime assemblies and extracts them next to
+   the Unity data directory as files/runtime. Copy them over whatever an older
+   OBB left in files/il2cpp before Mono loads the managed assemblies. */
+static int install_apk_runtime(const char *managed_dir)
+{
+    static const char *const names[] = {
+        "QuasimorphDroid.dll", "0Harmony.dll", "ZstdSharp.dll"
+    };
+    char base[PATH_MAX];
+    int n = snprintf(base, sizeof base, "%s", managed_dir);
+    if (n <= 0 || (size_t)n >= sizeof base) return 0;
+    size_t len = strlen(base);
+    while (len > 1 && base[len - 1] == '/') base[--len] = 0;
+    char *slash = strrchr(base, '/');
+    if (!slash || slash == base) return 0;
+    *slash = 0;
+    char runtime[PATH_MAX];
+    n = snprintf(runtime, sizeof runtime, "%s/runtime", base);
+    if (n <= 0 || (size_t)n >= sizeof runtime) return 0;
+
+    for (size_t i = 0; i < sizeof names / sizeof names[0]; i++) {
+        char src[PATH_MAX], dst[PATH_MAX];
+        n = snprintf(src, sizeof src, "%s/%s", runtime, names[i]);
+        if (n <= 0 || (size_t)n >= sizeof src) return 0;
+        n = snprintf(dst, sizeof dst, "%s/%s", managed_dir, names[i]);
+        if (n <= 0 || (size_t)n >= sizeof dst) return 0;
+        if (!copy_runtime_file(src, dst)) return 0;
+    }
+    return 1;
 }
 
 static int verify_one(const char *managed_dir, const char *filename,
@@ -252,9 +306,8 @@ int qsm_bridge_verify_managed(const char *managed_dir)
     if (n <= 0 || (size_t)n >= sizeof game_path || stat(game_path, &st) != 0 || st.st_size <= 0)
         return 0;
 
-    int ok = verify_one(managed_dir, "QuasimorphDroid.dll", QSM_SHIM_MASKED, QSM_SHIM_MASK)
-          && verify_one(managed_dir, "0Harmony.dll", QSM_HARMONY_MASKED, QSM_HARMONY_MASK)
-          && verify_one(managed_dir, "ZstdSharp.dll", QSM_ZSTD_MASKED, QSM_ZSTD_MASK);
+    if (!install_apk_runtime(managed_dir)) return 0;
+    int ok = verify_one(managed_dir, "QuasimorphDroid.dll", QSM_SHIM_MASKED, QSM_SHIM_MASK);
 
     pthread_mutex_lock(&g_qsm_lock);
     g_qsm_managed_ok = ok ? 1 : 0;
@@ -266,28 +319,23 @@ int qsm_bridge_verify_managed(const char *managed_dir)
 
 /* ------------------------------------------------------------------ icalls */
 
-static uint32_t qsm_native_verify_anchor(const uint8_t *shim32, const uint8_t *harmony32,
-                                         const uint8_t *zstd32, uint32_t nonce)
+static uint32_t qsm_native_verify_anchor(const uint8_t *shim32, uint32_t nonce)
 {
-    if (!shim32 || !harmony32 || !zstd32) return 0u;
+    if (!shim32) return 0u;
 
     pthread_mutex_lock(&g_qsm_lock);
     int managed_ok = g_qsm_managed_ok;
     pthread_mutex_unlock(&g_qsm_lock);
     if (!managed_ok) return 0u;
 
-    uint8_t ws[32], wh[32], wz[32];
+    uint8_t ws[32];
     unmask32(ws, QSM_SHIM_MASKED, QSM_SHIM_MASK);
-    unmask32(wh, QSM_HARMONY_MASKED, QSM_HARMONY_MASK);
-    unmask32(wz, QSM_ZSTD_MASKED, QSM_ZSTD_MASK);
 
     uint32_t res = 0u;
-    if (ct_equal32(shim32, ws) && ct_equal32(harmony32, wh) && ct_equal32(zstd32, wz))
-        res = mix_anchor_response(nonce, ws, wh, wz);
+    if (ct_equal32(shim32, ws))
+        res = mix_anchor_response(nonce, ws);
 
     wipe_bytes(ws, sizeof ws);
-    wipe_bytes(wh, sizeof wh);
-    wipe_bytes(wz, sizeof wz);
     return res;
 }
 

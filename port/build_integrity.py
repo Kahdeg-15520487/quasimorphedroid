@@ -35,8 +35,6 @@ def write_java(m, out, cert):
         f.write('    static final String OBB_GUID = "%s";\n' % esc(m["obb_guid"]))
         f.write("    static final int STEAM_APPID = %d;\n" % int(m["steam_appid"]))
         f.write('    static final String SHIM_SHA256 = "%s";\n' % esc(m["shim_sha256"]))
-        f.write('    static final String HARMONY_SHA256 = "%s";\n' % esc(m["harmony_sha256"]))
-        f.write('    static final String ZSTD_SHA256 = "%s";\n' % esc(m["zstd_sha256"]))
         f.write('    static final String CERT_SHA256 = "%s";\n' % esc(cert))
         f.write("    private BuildIntegrity() {}\n}\n")
 
@@ -62,8 +60,6 @@ def write_bridge_header(m, out):
         f.write("#include <stdint.h>\n\n")
         f.write("#define QSM_STEAM_APPID %du\n\n" % appid)
         emit_anchor(f, "SHIM", "shim_sha256")
-        emit_anchor(f, "HARMONY", "harmony_sha256")
-        emit_anchor(f, "ZSTD", "zstd_sha256")
         f.write("\n#endif\n")
 
 

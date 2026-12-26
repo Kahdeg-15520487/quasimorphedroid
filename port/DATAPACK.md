@@ -142,8 +142,10 @@ assets/port-version.txt              optional (build stamp for the overlay/PortM
 
 Steam login and Quasimorph ownership are mandatory in every build; there is no compile switch,
 environment variable or preference that disables them. Saved sessions require a live ownership-ticket
-check on every launch, and data packs must match the app build (mismatched packs are rejected at
-import and boot).
+check on every launch. OBB compatibility covers the data format, fixed GUID, package and Steam app;
+the port runtime DLLs (`QuasimorphDroid.dll`, `0Harmony.dll`, `ZstdSharp.dll`) ship in the thin APK
+and are overlaid into the extracted Managed directory at launch, so APK updates do not require an
+OBB rebuild unless the game data or data format changes.
 
 ### Why the fixed GUID / manifest is important
 
@@ -196,10 +198,11 @@ Notes:
   path is the OBB, so `port-version.txt`/`mods.zip` must be in the OBB (or the shim needs an
   APK-asset fallback). `makepack.sh` includes them when present (`build/mods.zip`, and
   `port/version.txt` or a staged `dist/*.apk.version`).
-- The OBB currently also contains port-owned managed DLLs (`QuasimorphDroid.dll`, `0Harmony.dll`,
-  `ZstdSharp.dll`) because they are in `assets/bin/Data/Managed`. That is what the tested pack
-  uses; for APK-only updates without rebuilding the data pack, move those static assemblies to the
-  APK base and exclude them from the OBB (verify OBB→APK lookup in libunity first).
+- Port-owned managed DLLs (`QuasimorphDroid.dll`, `0Harmony.dll`, `ZstdSharp.dll`) ship in the
+  thin APK under `assets/qsm-runtime/`, not in the OBB. The launcher extracts them to
+  `Android/data/<package>/files/runtime`, and the native bridge copies them over the extracted
+  OBB Managed folder at every launch before Mono loads assemblies. This keeps older OBBs usable
+  with newer APKs and makes shim/UI/input fixes APK-only updates.
 
 ## Android importer (implemented)
 

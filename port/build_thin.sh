@@ -5,7 +5,8 @@
 #   - Unity 6000.6 arm64 player libs + the arm64 Mono bridge
 #   - our native LauncherActivity (imports Quasimorph-data.zip into Android/obb)
 #   - ThorSecondScreen Java bridge + UnityPlayerActivity
-#   - only assets/unity_obb_guid and a minimal assets/bin/Data/boot.config
+#   - assets/unity_obb_guid, a minimal boot.config, and the tiny qsm-runtime DLLs
+#     (QuasimorphDroid shim, 0Harmony, ZstdSharp) that update with the APK
 # Game data comes from the user's own Steam copy through port/makepack.sh.
 #
 # Prerequisites (prepared once; scripts build them if missing):
@@ -40,6 +41,8 @@ LIBUNITY=$ROOT/build/player64/Variations/il2cpp/Release/Libs/arm64-v8a/libunity.
 LIBMAIN=$ROOT/build/player64/Variations/il2cpp/Release/Libs/arm64-v8a/libmain.so
 BRIDGE_SRC=$ROOT/tools/portmaster-unity/runtime/mono64
 EXHELPER=$ROOT/build/harmony/libmm_exhelper.so
+HARMONY=${HARMONY:-$ROOT/build/harmony/0Harmony.452.merged.dll}
+SHIM_DIR=${SHIM_DIR:-$ROOT/port/shim/bin/SteamThor/netstandard2.1}
 
 die() { echo "build_thin: $*" >&2; exit 1; }
 
@@ -77,6 +80,9 @@ if [ ! -f "$EXHELPER" ]; then
   "$ROOT/port/0harmony.sh" || die "0Harmony build failed"
 fi
 [ -f "$EXHELPER" ] || die "build/harmony/libmm_exhelper.so missing (run port/0harmony.sh)"
+[ -f "$HARMONY" ] || die "0Harmony missing at $HARMONY (run port/0harmony.sh)"
+[ -f "$SHIM_DIR/QuasimorphDroid.dll" ] || die "shim missing at $SHIM_DIR/QuasimorphDroid.dll"
+[ -f "$SHIM_DIR/ZstdSharp.dll" ] || die "ZstdSharp missing at $SHIM_DIR/ZstdSharp.dll"
 
 GUID=$(tr -d '\r\n' < "$ROOT/port/datapack_guid.txt")
 [ -n "$GUID" ] || die "port/datapack_guid.txt is empty"
@@ -94,6 +100,19 @@ if m.get("obb_guid") != sys.argv[2]:
 for k in ("shim_sha256", "zstd_sha256", "harmony_sha256"):
     if not re.fullmatch(r"[0-9a-f]{64}", str(m.get(k, ""))):
         raise SystemExit("runtime manifest missing/invalid " + k)
+PYGEN
+"$PY" - "$RUNTIME_MANIFEST" "$SHIM_DIR/QuasimorphDroid.dll" "$SHIM_DIR/ZstdSharp.dll" "$HARMONY" <<'PYGEN' || die "APK runtime payload does not match runtime-manifest.json"
+import hashlib, json, sys
+m = json.load(open(sys.argv[1], encoding="utf-8"))
+def sha(p):
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for b in iter(lambda: f.read(1 << 20), b""):
+            h.update(b)
+    return h.hexdigest()
+for key, path in (("shim_sha256", sys.argv[2]), ("zstd_sha256", sys.argv[3]), ("harmony_sha256", sys.argv[4])):
+    if str(m.get(key, "")) != sha(path):
+        raise SystemExit("mismatch for " + key)
 PYGEN
 
 # ---------------------------------------------------------------- staging
@@ -134,6 +153,10 @@ cp "$ROOT/port/android/java/com/quasimorph/droid/DroidApplication.java" "$STAGE/
 cp "$ROOT/port/vendor/unity/classes.jar" "$STAGE/unity-classes.jar"
 
 printf '%s' "$GUID" > "$STAGE/assets/unity_obb_guid"
+mkdir -p "$STAGE/assets/qsm-runtime"
+cp "$SHIM_DIR/QuasimorphDroid.dll" "$STAGE/assets/qsm-runtime/"
+cp "$SHIM_DIR/ZstdSharp.dll" "$STAGE/assets/qsm-runtime/"
+cp "$HARMONY" "$STAGE/assets/qsm-runtime/0Harmony.dll"
 cat > "$STAGE/assets/bin/Data/boot.config" <<'EOF'
 gfx-threading-mode=6
 wait-for-native-debugger=0

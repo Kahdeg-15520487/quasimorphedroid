@@ -32,7 +32,7 @@ Automatic switching to keyboard and mouse is off by default. You can turn it on 
 
 ## Updates
 
-Install the new APK over the old one. If the launcher says the data pack is incompatible, or if Steam has updated the game, run the same command again and import the new zip. `--pull=always` checks for the latest converter each time.
+Install the new APK over the old one. APK updates replace the port runtime (shim, input, UI and companion), so your existing data pack keeps working. Run the Docker command again only if Steam has updated the game or a data-format change requires it, then import the new zip. `--pull=always` checks for the latest converter each time.
 
 ## Building from source
 

@@ -6,8 +6,9 @@
 typedef void (*qsm_add_icall_fn)(const char *name, const void *fn);
 
 /*
- * Verifies the managed runtime payload in managed_dir against the build anchors
- * compiled into libil2cpp.so. Returns 1 on match, 0 on any mismatch or I/O error.
+ * Overlays the APK's port runtime DLLs into managed_dir and verifies the shim
+ * against the build anchor compiled into libil2cpp.so. Returns 1 on success,
+ * 0 on any mismatch or I/O error.
  */
 int qsm_bridge_verify_managed(const char *managed_dir);
 

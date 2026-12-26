@@ -12,9 +12,9 @@ using UnityEngine;
 namespace QuasimorphDroid
 {
     /// <summary>
-    /// Checks that the app build and the packaged data profile describe the same release.
-    /// Verifies the mounted OBB payload hashes both against the embedded profile and against
-    /// the native APK bridge anchors so a mismatched or substituted data pack cannot run.
+    /// Checks that the mounted OBB is game data for this port and that the shim loaded
+    /// from the APK matches the native build anchor. OBB contents are game data plus
+    /// converted assemblies; port-owned runtime DLLs live in the APK.
     /// </summary>
     public static class RuntimeProfile
     {
@@ -35,7 +35,7 @@ namespace QuasimorphDroid
         static volatile byte[] _shimDigest;
 
         [MethodImpl(MethodImplOptions.InternalCall)]
-        static extern uint NativeVerifyAnchor(IntPtr shim32, IntPtr harmony32, IntPtr zstd32, uint nonce);
+        static extern uint NativeVerifyAnchor(IntPtr shim32, uint nonce);
 
         public static bool Ok
         {
@@ -120,46 +120,25 @@ namespace QuasimorphDroid
                 if ((int)p["steam_appid"] != SteamAppId)
                     throw new InvalidDataException("profile app id mismatch");
 
-                string wantShim = Sha(p["shim_sha256"]);
-                string wantHarmony = Sha(p["harmony_sha256"]);
-                string wantZstd = Sha(p["zstd_sha256"]);
-                byte[] gotShimBytes = HashEntryBytes(zip, ManagedRoot + "QuasimorphDroid.dll");
-                byte[] gotHarmonyBytes = HashEntryBytes(zip, ManagedRoot + "0Harmony.dll");
-                byte[] gotZstdBytes = HashEntryBytes(zip, ManagedRoot + "ZstdSharp.dll");
-                string gotShim = Hex(gotShimBytes);
-                string gotHarmony = Hex(gotHarmonyBytes);
-                string gotZstd = Hex(gotZstdBytes);
-                if (!string.Equals(gotShim, wantShim, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("managed runtime hash mismatch");
-                if (!string.Equals(gotHarmony, wantHarmony, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("managed support hash mismatch");
-                if (!string.Equals(gotZstd, wantZstd, StringComparison.OrdinalIgnoreCase))
-                    throw new InvalidDataException("managed compression hash mismatch");
-
                 RequireEntry(zip, ManagedRoot + "Assembly-CSharp.dll");
                 RequireEntry(zip, "assets/GameData.zip");
                 RequireEntry(zip, "assets/aa/catalog.bin");
 
-                VerifyWithNativeBridge(gotShimBytes, gotHarmonyBytes, gotZstdBytes);
-                _shimDigest = (byte[])gotShimBytes.Clone();
+                byte[] shimDigest = HashOwnAssembly();
+                VerifyWithNativeBridge(shimDigest);
+                _shimDigest = shimDigest;
             }
         }
 
-        static void VerifyWithNativeBridge(byte[] shim32, byte[] harmony32, byte[] zstd32)
+        static void VerifyWithNativeBridge(byte[] shim32)
         {
             uint nonce = NextRandomNonce();
-            uint expected = MixAnchorResponse(nonce, shim32, harmony32, zstd32);
-            GCHandle hs = default(GCHandle), hh = default(GCHandle), hz = default(GCHandle);
+            uint expected = MixAnchorResponse(nonce, shim32);
+            GCHandle hs = default(GCHandle);
             try
             {
                 hs = GCHandle.Alloc(shim32, GCHandleType.Pinned);
-                hh = GCHandle.Alloc(harmony32, GCHandleType.Pinned);
-                hz = GCHandle.Alloc(zstd32, GCHandleType.Pinned);
-                uint got = NativeVerifyAnchor(
-                    hs.AddrOfPinnedObject(),
-                    hh.AddrOfPinnedObject(),
-                    hz.AddrOfPinnedObject(),
-                    nonce);
+                uint got = NativeVerifyAnchor(hs.AddrOfPinnedObject(), nonce);
                 if (got == 0u || got != expected)
                     throw new InvalidDataException("native build anchor mismatch");
             }
@@ -174,8 +153,6 @@ namespace QuasimorphDroid
             finally
             {
                 if (hs.IsAllocated) hs.Free();
-                if (hh.IsAllocated) hh.Free();
-                if (hz.IsAllocated) hz.Free();
             }
         }
 
@@ -187,14 +164,12 @@ namespace QuasimorphDroid
             return n == 0u ? 0x51a7c39du : n;
         }
 
-        internal static uint MixAnchorResponse(uint nonce, byte[] shim32, byte[] harmony32, byte[] zstd32)
+        internal static uint MixAnchorResponse(uint nonce, byte[] shim32)
         {
-            byte[] input = new byte[104];
+            byte[] input = new byte[40];
             WriteLe32(input, 0, nonce);
             WriteLe32(input, 4, (uint)SteamAppId);
             Buffer.BlockCopy(shim32, 0, input, 8, 32);
-            Buffer.BlockCopy(harmony32, 0, input, 40, 32);
-            Buffer.BlockCopy(zstd32, 0, input, 72, 32);
             using (var sha = SHA256.Create())
             {
                 byte[] d = sha.ComputeHash(input);
@@ -239,17 +214,16 @@ namespace QuasimorphDroid
                  | ((uint)src[offset + 3] << 24);
         }
 
-        static string Sha(JToken token)
+        static byte[] HashOwnAssembly()
         {
-            string s = (token == null ? "" : (string)token).Trim().ToLowerInvariant();
-            if (s.Length != 64) throw new InvalidDataException("profile hash field is malformed");
-            for (int i = 0; i < s.Length; i++)
+            string location = typeof(RuntimeProfile).Assembly.Location;
+            if (string.IsNullOrEmpty(location) || !File.Exists(location))
+                throw new InvalidDataException("runtime assembly path unavailable");
+            using (var fs = new FileStream(location, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            using (var sha = SHA256.Create())
             {
-                char c = s[i];
-                if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))
-                    throw new InvalidDataException("profile hash field is not hex");
+                return sha.ComputeHash(fs);
             }
-            return s;
         }
 
         static ZipArchiveEntry Find(ZipArchive zip, string name)
@@ -282,30 +256,6 @@ namespace QuasimorphDroid
             }
         }
 
-        static byte[] HashEntryBytes(ZipArchive zip, string name)
-        {
-            ZipArchiveEntry e = Find(zip, name);
-            using (Stream s = e.Open())
-            using (var sha = SHA256.Create())
-            {
-                byte[] buf = new byte[1 << 16];
-                int n;
-                while ((n = s.Read(buf, 0, buf.Length)) > 0) sha.TransformBlock(buf, 0, n, null, 0);
-                sha.TransformFinalBlock(new byte[0], 0, 0);
-                return sha.Hash;
-            }
-        }
 
-        static string Hex(byte[] bytes)
-        {
-            const string digits = "0123456789abcdef";
-            var sb = new StringBuilder(bytes.Length * 2);
-            for (int i = 0; i < bytes.Length; i++)
-            {
-                sb.Append(digits[bytes[i] >> 4]);
-                sb.Append(digits[bytes[i] & 0x0f]);
-            }
-            return sb.ToString();
-        }
     }
 }

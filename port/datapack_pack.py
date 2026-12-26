@@ -13,6 +13,7 @@ The OBB contains:
     assets/bin/Data/**                   (converted Unity data + Managed)
     assets/aa/**                         (converted Addressables)
     assets/GameData.zip                  (plain-file game data)
+    (port-owned runtime DLLs live in the APK, not the OBB)
 
 Nothing here contains game data from this repository: it is run on the player's own Steam copy.
 """
@@ -32,6 +33,11 @@ ZIP_LIMIT = 2 ** 31 - 1          # libunity reads zips with 32-bit fseek (2 GiB 
 ALIGN = 4
 FIXED_TS = (2018, 8, 2, 0, 0, 0)
 HERE = os.path.dirname(os.path.abspath(__file__))
+# Port-owned runtime assemblies ship in the thin APK; they are extracted into the
+# managed directory at launch so an APK update can replace them without a new OBB.
+APK_RUNTIME_FILES = {
+    'quasimorphdroid.dll', '0harmony.dll', 'zstdsharp.dll',
+}
 
 
 def fail(msg):
@@ -83,7 +89,11 @@ def collect_files(assets_dir, gamedata, mods=None, extra=(), runtime_manifest=No
             if os.path.islink(src) or not os.path.isfile(src):
                 continue
             rel = os.path.relpath(src, assets_dir).replace(os.sep, '/')
-            add('assets/' + rel, src)
+            arc = 'assets/' + rel
+            if rel.lower().startswith('bin/data/managed/') and \
+                    rel[len('bin/data/managed/'):].lower() in APK_RUNTIME_FILES:
+                continue
+            add(arc, src)
 
     # GameData is not inside workspace/assets; the APK build copies it into assets/ too.
     gd = os.path.abspath(gamedata)

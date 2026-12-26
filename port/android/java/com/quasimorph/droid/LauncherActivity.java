@@ -359,18 +359,6 @@ public class LauncherActivity extends Activity {
             if (!BuildIntegrity.PACKAGE_NAME.equals(m.optString("package", ""))) {
                 throw new IOException("data pack package does not match this app build");
             }
-            String shimSha = m.optString("shim_sha256", "").toLowerCase(Locale.ROOT);
-            if (!BuildIntegrity.SHIM_SHA256.equals(shimSha)) {
-                throw new IOException("data pack runtime does not match this app build. Use the data pack made for this release.");
-            }
-            String harmonySha = m.optString("harmony_sha256", "").toLowerCase(Locale.ROOT);
-            if (!BuildIntegrity.HARMONY_SHA256.equals(harmonySha)) {
-                throw new IOException("data pack support library does not match this app build. Use the data pack made for this release.");
-            }
-            String zstdSha = m.optString("zstd_sha256", "").toLowerCase(Locale.ROOT);
-            if (!BuildIntegrity.ZSTD_SHA256.equals(zstdSha)) {
-                throw new IOException("data pack compression library does not match this app build. Use the data pack made for this release.");
-            }
             long size = m.getLong("obb_size");
             if (size <= 0) throw new IOException("invalid OBB size in manifest: " + size);
             if (size > (2L << 30)) throw new IOException("OBB size " + size + " exceeds the 2 GiB Unity OBB limit");
@@ -570,21 +558,6 @@ public class LauncherActivity extends Activity {
                     || rm.optInt("steam_appid", -1) != BuildIntegrity.STEAM_APPID) {
                 throw new IOException("data pack runtime profile does not match this app build");
             }
-            String shim = sha256Entry(zip, "assets/bin/Data/Managed/QuasimorphDroid.dll", 16 * 1024 * 1024);
-            if (!BuildIntegrity.SHIM_SHA256.equalsIgnoreCase(shim)
-                    || !shim.equalsIgnoreCase(rm.optString("shim_sha256", ""))) {
-                throw new IOException("data pack managed runtime does not match this release");
-            }
-            String harmony = sha256Entry(zip, "assets/bin/Data/Managed/0Harmony.dll", 16 * 1024 * 1024);
-            if (!BuildIntegrity.HARMONY_SHA256.equalsIgnoreCase(harmony)
-                    || !harmony.equalsIgnoreCase(rm.optString("harmony_sha256", ""))) {
-                throw new IOException("data pack support library does not match this release");
-            }
-            String zstd = sha256Entry(zip, "assets/bin/Data/Managed/ZstdSharp.dll", 16 * 1024 * 1024);
-            if (!BuildIntegrity.ZSTD_SHA256.equalsIgnoreCase(zstd)
-                    || !zstd.equalsIgnoreCase(rm.optString("zstd_sha256", ""))) {
-                throw new IOException("data pack compression library does not match this release");
-            }
             requireEntry(zip, "assets/bin/Data/Managed/Assembly-CSharp.dll");
             requireEntry(zip, "assets/GameData.zip");
             requireEntry(zip, "assets/aa/catalog.bin");
@@ -699,6 +672,7 @@ public class LauncherActivity extends Activity {
             @Override public void run() {
                 try {
                     String apkGuid = readApkGuid();
+                    DroidApplication.installRuntimePayload(LauncherActivity.this);
                     verifyPackPayload(gameObb, apkGuid);
                     ui.post(new Runnable() {
                         @Override public void run() {
