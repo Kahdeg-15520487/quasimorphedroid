@@ -14,10 +14,6 @@
   ],
   "dual_screen": true,
   "asset_pattern": "(?i)^Quasimorph-thin-arm64\\.apk$",
-  "steam": {
-    "appid": 2059170,
-    "installdir": "Quasimorph"
-  },
   "assets": [
     {
       "id": "game",
