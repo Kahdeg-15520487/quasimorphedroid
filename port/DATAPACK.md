@@ -237,8 +237,9 @@ Owner actions still needed before public listing:
 - Make the GHCR data-pack image public (`ghcr.io/kahdeg-15520487/quasimorph-datapacker:latest`).
 - Confirm the CI keystore is the permanent release key and back it up; Recompa pins the first
   signer.
-- Verify on real AYN Thor / arm64 hardware (the emulator is x86_64 translation) and confirm
-  whether `recompa.json` should stay `type: recomp` or be changed to `source-port`.
+- Verify on real AYN Thor / arm64 hardware (the emulator is x86_64 translation).
+- `recompa.json` uses `type: recomp`: the port runs the original game binaries/assets on a native
+  Android runtime and does not have the game's source code.
 
 ## Recompa asset mapping
 
